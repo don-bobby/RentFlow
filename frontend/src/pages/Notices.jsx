@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import API from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import Icon, { IconInline } from '../components/Icon';
+import MessagesPanel from '../components/MessagesPanel';
 
 // ── Responsive hook (matches the one used in Layout.jsx) ──────────────────────
 function useBreakpoint() {
@@ -32,7 +33,8 @@ export default function Notices({ defaultTab = 'notices' }) {
   const [conversations, setConversations] = useState([]);
   const [activeConv,    setActiveConv]    = useState(null);
   const [messages,      setMessages]      = useState([]);
-  const [msgInput,      setMsgInput]      = useState('');
+  const [loadingThread,  setLoadingThread]  = useState(false);
+  const [sending,        setSending]        = useState(false);
   const [plots,         setPlots]         = useState([]);
   const [houses,        setHouses]        = useState([]);
   const [tenants,       setTenants]       = useState([]);
@@ -44,7 +46,6 @@ export default function Notices({ defaultTab = 'notices' }) {
   const [form,          setForm]          = useState({ title: '', body: '', priority: 'info', target_type: 'property', target_id: '', expires_at: '' });
   const [saving,        setSaving]        = useState(false);
   const [error,         setError]         = useState('');
-  const messagesEndRef = useRef(null);
   const pollRef        = useRef(null);
   const { user: me, can } = useAuth();
   const canPost = can('notices.create');
@@ -94,33 +95,37 @@ export default function Notices({ defaultTab = 'notices' }) {
     return () => clearInterval(pollRef.current);
   }, [activeConv]);
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
-
   async function openConversation(conv) {
     setActiveConv(conv);
-    const [msgRes, crRes] = await Promise.all([
-      API.get(`/notices/conversations/${conv.id}/messages`),
-      API.get('/notices/conversations'),
-    ]);
-    setMessages(msgRes.data.data || []);
-    const updated = crRes.data.data || [];
-    setConversations(updated);
-    // Update activeConv with full data from refreshed list
-    const full = updated.find(c => c.id === conv.id);
-    if (full) setActiveConv(full);
+    setMessages([]);
+    setLoadingThread(true);
+    try {
+      const [msgRes, crRes] = await Promise.all([
+        API.get(`/notices/conversations/${conv.id}/messages`),
+        API.get('/notices/conversations'),
+      ]);
+      setMessages(msgRes.data.data || []);
+      const updated = crRes.data.data || [];
+      setConversations(updated);
+      // Update activeConv with full data from refreshed list
+      const full = updated.find(c => c.id === conv.id);
+      if (full) setActiveConv(full);
+    } catch (e) { console.error(e); }
+    finally { setLoadingThread(false); }
   }
 
-  async function sendMessage() {
-    if (!msgInput.trim() || !activeConv) return;
+  async function sendMessage(text) {
+    if (!text || !activeConv) return;
+    setSending(true);
     try {
-      const res = await API.post(`/notices/conversations/${activeConv.id}/messages`, { body: msgInput.trim() });
+      const res = await API.post(`/notices/conversations/${activeConv.id}/messages`, { body: text });
       setMessages(m => [...m, res.data.data]);
-      setMsgInput('');
       // Update conversation list
-      setConversations(cs => cs.map(c => c.id === activeConv.id ? { ...c, last_message: msgInput.trim(), last_message_at: new Date().toISOString() } : c));
-    } catch (e) { console.error(e); }
+      setConversations(cs => cs.map(c => c.id === activeConv.id ? { ...c, last_message: text, last_message_at: new Date().toISOString() } : c));
+    } catch (e) {
+      console.error(e);
+      throw e; // lets MessagesPanel put the text back in the box
+    } finally { setSending(false); }
   }
 
   async function postNotice() {
@@ -192,7 +197,7 @@ export default function Notices({ defaultTab = 'notices' }) {
             {tab === 'notices' ? 'Notice Board' : 'Messages'}
           </h1>
           <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-            {tab === 'notices' ? `${notices.length} notices posted` : `${conversations.length} conversations`}
+            {tab === 'notices' ? `${notices.length} notices posted` : `${conversations.length} ${conversations.length === 1 ? 'conversation' : 'conversations'}`}
           </p>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
@@ -276,106 +281,22 @@ export default function Notices({ defaultTab = 'notices' }) {
 
       {/* ── MESSAGES TAB ── */}
       {tab === 'messages' && (
-        <div style={
-          isMobile
-            ? { display: 'flex', flexDirection: 'column', height: 'calc(100vh - 220px)', minHeight: 360, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 14, overflow: 'hidden' }
-            : { display: 'grid', gridTemplateColumns: '300px 1fr', gap: 16, height: 'calc(100vh - 280px)', minHeight: 400 }
-        }>
-
-          {/* Conversation list — hidden on mobile once a conversation is open */}
-          {(!isMobile || !activeConv) && (
-            <div style={{
-              background: 'var(--surface)', border: isMobile ? 'none' : '1px solid var(--border)', borderRadius: isMobile ? 0 : 14,
-              overflow: 'hidden', display: 'flex', flexDirection: 'column',
-              flex: isMobile ? 1 : 'initial', minHeight: 0,
-            }}>
-              <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--border)', fontWeight: 700, fontSize: 14 }}>Conversations</div>
-              <div style={{ overflowY: 'auto', flex: 1 }}>
-                {conversations.length === 0 ? (
-                  <div style={{ padding: 24, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>No conversations yet.</div>
-                ) : conversations.map(c => {
-                  const unread = parseInt(c.unread_count || 0);
-                  const isActive = activeConv?.id === c.id;
-                  return (
-                    <div key={c.id} onClick={() => openConversation(c)}
-                      style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', cursor: 'pointer', background: isActive && !isMobile ? 'var(--primary-light)' : 'transparent', transition: 'background 0.1s' }}
-                      onMouseEnter={e => { if (!isActive) e.currentTarget.style.background = 'var(--surface2)'; }}
-                      onMouseLeave={e => { if (!isActive) e.currentTarget.style.background = 'transparent'; }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                        <span style={{ fontWeight: unread > 0 ? 700 : 500, fontSize: 14, color: 'var(--text)' }}>{c.other_name || 'Unknown'}</span>
-                        {unread > 0 && <span style={{ background: 'var(--primary)', color: '#fff', borderRadius: 99, padding: '1px 7px', fontSize: 11, fontWeight: 700 }}>{unread}</span>}
-                      </div>
-                      {c.notice_title && <div style={{ fontSize: 11, color: 'var(--primary)', fontWeight: 600, marginBottom: 2 }}>Re: {c.notice_title}</div>}
-                      <div style={{ fontSize: 12, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.last_message || 'No messages yet'}</div>
-                      {c.last_message_at && <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>{new Date(c.last_message_at).toLocaleDateString('en-KE')}</div>}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Message thread — on mobile, only shown once a conversation is selected */}
-          {(!isMobile || activeConv) && (
-            <div style={{ background: 'var(--surface)', border: isMobile ? 'none' : '1px solid var(--border)', borderRadius: isMobile ? 0 : 14, display: 'flex', flexDirection: 'column', overflow: 'hidden', flex: isMobile ? 1 : 'initial', minHeight: 0 }}>
-              {!activeConv ? (
-                <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)', flexDirection: 'column', gap: 12 }}>
-                  <span style={{ fontSize: 40 }}><Icon name="💬" size={40} /></span>
-                  <p>Select a conversation to read messages</p>
-                </div>
-              ) : (
-                <>
-                  {/* Thread header */}
-                  <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border)', fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 10 }}>
-                    {isMobile && (
-                      <button onClick={() => setActiveConv(null)} style={{ border: 'none', background: 'transparent', fontSize: 20, cursor: 'pointer', color: 'var(--text)', padding: 0, lineHeight: 1 }}>←</button>
-                    )}
-                    <div>
-                      {activeConv.other_name || conversations.find(c => c.id === activeConv.id)?.other_name || 'Conversation'}
-                      {activeConv.notice_title && <div style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 600, marginTop: 2 }}>Re: {activeConv.notice_title}</div>}
-                    </div>
-                  </div>
-
-                  {/* Messages */}
-                  <div style={{ flex: 1, overflowY: 'auto', padding: isMobile ? '14px 14px' : '16px 20px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {messages.map(m => {
-                      const isMe = m.sender_id === me?.id && m.sender_type === 'user';
-                      return (
-                        <div key={m.id} style={{ display: 'flex', flexDirection: isMe ? 'row-reverse' : 'row', gap: 8, alignItems: 'flex-end' }}>
-                          <div style={{
-                            maxWidth: isMobile ? '85%' : '70%', padding: '10px 14px', borderRadius: isMe ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
-                            background: isMe ? 'var(--primary)' : 'var(--surface2)',
-                            color: isMe ? '#fff' : 'var(--text)', fontSize: 14, lineHeight: 1.5,
-                          }}>
-                            {!isMe && <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 4, color: 'var(--primary)' }}>{m.sender_name}</div>}
-                            {m.body}
-                            <div style={{ fontSize: 10, marginTop: 4, opacity: 0.7, textAlign: isMe ? 'right' : 'left' }}>
-                              {new Date(m.created_at).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' })}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                    <div ref={messagesEndRef} />
-                  </div>
-
-                  {/* Input */}
-                  <div style={{ padding: isMobile ? '10px 12px' : '12px 16px', borderTop: '1px solid var(--border)', display: 'flex', gap: 10 }}>
-                    <input value={msgInput} onChange={e => setMsgInput(e.target.value)}
-                      onKeyDown={e => e.key === 'Enter' && !e.shiftKey && sendMessage()}
-                      placeholder="Type a message..."
-                      style={{ flex: 1, padding: '10px 14px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface2)', fontSize: 14, color: 'var(--text)', outline: 'none' }} />
-                    <button onClick={sendMessage} disabled={!msgInput.trim()}
-                      style={{ padding: '10px 18px', borderRadius: 10, border: 'none', background: 'var(--primary)', color: '#fff', fontWeight: 600, fontSize: 14, cursor: 'pointer' }}>
-                      Send
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-        </div>
+        <MessagesPanel
+          conversations={conversations}
+          active={activeConv}
+          messages={messages}
+          meId={me?.id}
+          isMobile={isMobile}
+          loadingList={loading}
+          loadingThread={loadingThread}
+          sending={sending}
+          onSelect={id => { const c = conversations.find(x => x.id === id); if (c) openConversation(c); }}
+          onBack={() => setActiveConv(null)}
+          onSend={sendMessage}
+          onNew={() => setNewConvModal(true)}
+        />
       )}
+
 
       {/* ── Post Notice Modal ── */}
       {modal && (
