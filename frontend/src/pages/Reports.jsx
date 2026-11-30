@@ -966,6 +966,9 @@ export default function Reports() {
   const [tenantTile, setTenantTile] = useState('all');         // 'all' | 'active' | 'inactive' | 'owing'
   const [tenantsGroup, setTenantsGroup] = useState(false);
   const [ownerPlot, setOwnerPlot] = useState('all');
+  // Occupancy Report's own filters (kept out of `filters` so they narrow the loaded data without refetching)
+  const [occPlot, setOccPlot] = useState('all');
+  const [occStatus, setOccStatus] = useState('all');           // 'all' | 'occupied' | 'vacant'
   const [maintView, setMaintView] = useState('property');      // Maintenance: 'property' (performance) or 'requests' (full list)
   const [maintReq, setMaintReq] = useState(null);                // Maintenance, All requests view: expanded request id
   const [maintPlot, setMaintPlot] = useState(null);             // Maintenance Performance: property whose requests are expanded
@@ -1000,6 +1003,7 @@ export default function Reports() {
 
   // ── Compute report rows ────────────────────────────────────────────────────
   let rows = [], columns = [], title = '', summary = null, chart = null, note = '';
+  let occFileBase = 'occupancy';   // Occupancy CSV filename; gains the property name when filtered
   let ownerMulti = false;   // Owner Statement: more than one owner in view (shows the Owner column + filter)
   let auditOptions = { actions: [], entities: [], users: [] };
 
@@ -1836,13 +1840,15 @@ export default function Reports() {
       // See canForPlot above — a property-specific revoke of
       // reports.occupancy drops that property's units out rather than
       // hiding the whole report.
-      const visibleHouses = houses.filter(h => canForPlot('reports.occupancy', h.plot_id, plotPermissions));
+      const permittedHouses = houses.filter(h => canForPlot('reports.occupancy', h.plot_id, plotPermissions));
+      // The property filter narrows the tiles AND the table; the status filter only narrows the table.
+      const visibleHouses = occPlot === 'all' ? permittedHouses : permittedHouses.filter(h => String(h.plot_id) === String(occPlot));
       const occupied = visibleHouses.filter(h => h.status === 'occupied');
       const vacant   = visibleHouses.filter(h => h.status === 'vacant');
       const rate     = visibleHouses.length > 0 ? Math.round((occupied.length / visibleHouses.length) * 100) : 0;
       const now = new Date();
       columns = ['Unit', 'Type', 'Plot', 'Rent (KES)', 'Status', 'Days Vacant'];
-      rows    = visibleHouses.map(h => ({
+      rows    = visibleHouses.filter(h => occStatus === 'all' || h.status === occStatus).map(h => ({
         Unit: `Unit ${h.unit_number}`,
         Type: h.house_type,
         Plot: h.plot_name || '—',
@@ -1860,7 +1866,34 @@ export default function Reports() {
         { label: 'Vacant', value: vacant.length, color: 'var(--blue)' },
         ...(avgDaysVacant !== null ? [{ label: 'Avg Days Vacant', value: avgDaysVacant, color: 'var(--red)' }] : []),
       ];
-      title = 'Occupancy Report';
+      const occPlotName = occPlot !== 'all'
+        ? (permittedHouses.find(h => String(h.plot_id) === String(occPlot))?.plot_name || (data.plots || []).find(p => String(p.id) === String(occPlot))?.name || null)
+        : null;
+      const occStatusLabel = { occupied: 'Occupied', vacant: 'Vacant' }[occStatus];
+      title = `Occupancy Report${occPlotName ? ` — ${occPlotName}` : ''}${occStatusLabel ? ` (${occStatusLabel} units)` : ''}`;
+      occFileBase = `occupancy${occPlotName ? `_${String(occPlotName).replace(/[^\w-]+/g, '-')}` : ''}${occStatus !== 'all' ? `_${occStatus}` : ''}`;
+
+      // Occupancy per property. Built from every property this user may see (BEFORE the
+      // property filter) so the chart keeps showing them all and a bar can be clicked to
+      // filter to it. Lowest occupancy first, since that's where attention is needed.
+      const perPlot = {}, plotIdByName = {};
+      permittedHouses.forEach(h => {
+        const nm = h.plot_name || '—';
+        const e = (perPlot[nm] ||= { total: 0, occ: 0 });
+        e.total += 1;
+        if (h.status === 'occupied') e.occ += 1;
+        plotIdByName[nm] = h.plot_id;
+      });
+      const plotRates = Object.entries(perPlot)
+        .map(([nm, e]) => [nm, Math.round((e.occ / e.total) * 100)])
+        .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+      const selectedPlotName = occPlot === 'all' ? 'all' : (Object.keys(plotIdByName).find(nm => String(plotIdByName[nm]) === String(occPlot)) || 'all');
+      if (plotRates.length > 1) {
+        chart = <HBarChart title="Occupancy by property (click a bar to filter)" series={[{ name: 'Occupancy', color: 'var(--green)' }]} max={100}
+          data={plotRates.map(([nm, r]) => ({ label: nm, values: [r], color: r < 50 ? 'var(--red)' : r < 80 ? 'var(--amber)' : 'var(--green)' }))}
+          format={v => `${v}%`}
+          selected={selectedPlotName} onSelect={nm => setOccPlot(cur => String(cur) === String(plotIdByName[nm]) ? 'all' : String(plotIdByName[nm]))} />;
+      }
     }
 
     if (active === 'expenses') {
@@ -2663,6 +2696,25 @@ export default function Reports() {
                 <button type="button" className="rp-btn" onClick={() => setUnpaidGroup(g => !g)} title="Group rows by property with subtotals">{unpaidGroup ? '✓ ' : ''}Group by property</button>
               )}
 
+              {/* Occupancy: property + status filters. Lists just the properties this user
+                  may see occupancy for (same canForPlot check as the rows). */}
+              {active === 'occupancy' && (
+                <select value={occPlot} onChange={e => setOccPlot(e.target.value)} className="rp-select" title="Filter by property" aria-label="Filter by property">
+                  <option value="all">All properties</option>
+                  {(data.plots || [])
+                    .filter(pl => canForPlot('reports.occupancy', pl.id, data.plotPermissions))
+                    .slice().sort((a, b) => String(a.name).localeCompare(String(b.name)))
+                    .map(pl => <option key={pl.id} value={pl.id}>{pl.name}</option>)}
+                </select>
+              )}
+              {active === 'occupancy' && (
+                <select value={occStatus} onChange={e => setOccStatus(e.target.value)} className="rp-select" title="Filter by status" aria-label="Filter by status">
+                  <option value="all">All units</option>
+                  <option value="occupied">Occupied</option>
+                  <option value="vacant">Vacant</option>
+                </select>
+              )}
+
               {/* Owner Statement: owner filter, hide empty, group by owner */}
               {active === 'ownerstatement' && ownerMulti && (
                 <select value={ownerOwner} onChange={e => setOwnerOwner(e.target.value)} className="rp-select" title="Filter by owner">
@@ -2735,7 +2787,7 @@ export default function Reports() {
                   />
                 );
               })() : (
-                <button type="button" className="rp-btn rp-btn-primary" onClick={() => downloadCSV(visibleRows, active)} disabled={!visibleRows.length}>
+                <button type="button" className="rp-btn rp-btn-primary" onClick={() => downloadCSV(visibleRows, active === 'occupancy' ? occFileBase : active)} disabled={!visibleRows.length}>
                   ⬇ Download CSV
                 </button>
               )}

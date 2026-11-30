@@ -303,6 +303,18 @@ export default function Users() {
     } catch (e) { alert(e.response?.data?.error || 'Failed to reset password.'); }
   }
 
+  async function handleDeleteUser(user) {
+    if (!window.confirm(`Permanently delete ${user.name} (${user.email})? This cannot be undone.\n\nTo only stop them logging in, use Suspend instead.`)) return;
+    try {
+      await API.delete(`/auth/users/${user.id}`);
+      setUsers(us => us.filter(u => u.id !== user.id));
+      setSelected(null);
+      setModal(null);
+      setMsg(`${user.name} was deleted.`);
+      setTimeout(() => setMsg(''), 3000);
+    } catch (e) { alert(e.response?.data?.error || 'Failed to delete user.'); }
+  }
+
   async function handleSaveProfile() {
     if (!selected) return;
     if (!editForm.name.trim() || !editForm.email.trim()) { setError('Name and email are required.'); return; }
@@ -718,6 +730,9 @@ export default function Users() {
                     )}
                     <button onClick={() => handleResetPassword(selected)} style={{ flex: '1 1 auto', padding: '8px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--surface2)', color: 'var(--text)', fontWeight: 600, fontSize: 11.5, cursor: 'pointer' }}><IconInline name="🔁" size={13} gap={4} />Reset</button>
                     <button onClick={() => openPermissions(selected)} style={{ flex: '1 1 auto', padding: '8px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--primary-light, #e6efe8)', color: 'var(--primary, #1b6b45)', fontWeight: 600, fontSize: 11.5, cursor: 'pointer' }}><IconInline name="🔑" size={13} gap={4} />Manage</button>
+                    {selected.role !== 'admin' && selected.role !== 'super_admin' && selected.id !== me?.id && (
+                      <button onClick={() => handleDeleteUser(selected)} style={{ flex: '1 1 auto', padding: '8px', borderRadius: 7, border: '1px solid var(--red, #dc2626)', background: 'transparent', color: 'var(--red, #dc2626)', fontWeight: 600, fontSize: 11.5, cursor: 'pointer' }}>Delete</button>
+                    )}
                   </div>
                 </div>
               )}

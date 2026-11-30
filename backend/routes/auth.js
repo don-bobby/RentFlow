@@ -499,9 +499,56 @@ router.patch('/users/:id/reject', authMiddleware, requireAdmin, async (req, res)
 // ── DELETE /api/auth/users/:id (admin deletes a user) ─────────────────────────
 router.delete('/users/:id', authMiddleware, requireAdmin, async (req, res) => {
   try {
-    await pool.query('DELETE FROM users WHERE id = $1', [req.params.id]);
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid user id.' });
+    if (id === req.user.id) return res.status(400).json({ error: 'You cannot delete your own account.' });
+
+    const found = await pool.query('SELECT id, name, email, role FROM users WHERE id = $1', [id]);
+    if (found.rows.length === 0) return res.status(404).json({ error: 'User not found.' });
+    const target = found.rows[0];
+
+    // Admin accounts are never deleted from here.
+    if (['admin', 'super_admin'].includes(target.role)) {
+      return res.status(403).json({ error: 'Admin accounts cannot be deleted.' });
+    }
+
+    // Do not remove someone who still owns properties or has landlords under them:
+    // that could take their data with it. Reassign or suspend instead.
+    if (target.role === 'landlord') {
+      const owned = await pool.query('SELECT 1 FROM plots WHERE user_id = $1 LIMIT 1', [id]);
+      if (owned.rows.length > 0) {
+        return res.status(409).json({ error: 'This landlord still owns properties. Reassign or remove them first, or suspend the account instead.' });
+      }
+      // tax_returns and vendors are deleted automatically along with their landlord (ON DELETE CASCADE),
+      // so do not let a landlord who still has them be deleted by accident.
+      const kept = await pool.query(
+        'SELECT (SELECT COUNT(*) FROM tax_returns WHERE landlord_id = $1) AS tax, (SELECT COUNT(*) FROM vendors WHERE landlord_id = $1) AS vendors',
+        [id]
+      );
+      if (Number(kept.rows[0].tax) > 0 || Number(kept.rows[0].vendors) > 0) {
+        return res.status(409).json({ error: 'This landlord still has tax records or vendors that would be deleted with the account. Suspend the account instead.' });
+      }
+    }
+    if (target.role === 'agent') {
+      const managed = await pool.query('SELECT 1 FROM users WHERE agent_id = $1 LIMIT 1', [id]);
+      if (managed.rows.length > 0) {
+        return res.status(409).json({ error: 'This agent still has landlords assigned. Reassign them first, or suspend the account instead.' });
+      }
+    }
+
+    await pool.query('DELETE FROM users WHERE id = $1', [id]);
+
+    await logAudit({
+      user: req.user, action: 'user.delete', entityType: 'user', entityId: id,
+      changes: { name: { from: target.name, to: null }, email: { from: target.email, to: null }, role: { from: target.role, to: null } },
+    });
+
     res.json({ success: true, message: 'User deleted.' });
   } catch (err) {
+    // 23503 = other records (expenses, meter readings, utility payments, tenants...) still point at this user.
+    if (err.code === '23503') {
+      return res.status(409).json({ error: 'This user has records in the system (for example expenses, meter readings, utility payments, reminders or tenants), so it cannot be deleted. Suspend the account instead.' });
+    }
     res.status(500).json({ error: err.message });
   }
 });
