@@ -413,6 +413,31 @@ const STYLES = `
 .au-arrow { margin: 0 5px; color: var(--rp-muted); }
 .au-muted { color: var(--rp-muted); }
 .au-more { align-self: flex-start; background: none; border: none; padding: 0; color: var(--rp-accent); font-size: 12px; font-weight: 600; }
+/* User activity */
+.ua td { vertical-align: top; }
+.ua tr.ua-row { cursor: pointer; }
+.ua tr.ua-row:hover td { background: var(--rp-surface2); }
+.ua tr.ua-row:focus-visible { outline: 2px solid var(--rp-accent); outline-offset: -2px; }
+.ua-user { display: flex; align-items: center; gap: 10px; }
+.ua-name { background: none; border: none; padding: 0; font: inherit; font-weight: 600; color: var(--rp-text); cursor: pointer; text-align: left; }
+.ua-name:hover { color: var(--rp-accent); text-decoration: underline; }
+.ua-role { font-size: 11px; color: var(--rp-muted); margin-top: 1px; }
+.ua-chips, .ua-flags { display: flex; flex-wrap: wrap; gap: 5px; white-space: normal; }
+.ua-chips { min-width: 280px; max-width: 620px; }
+.ua-chips .rp-badge, .ua-flags .rp-badge { padding: 2px 9px; }
+.ua-chips b { font-variant-numeric: tabular-nums; margin-right: 3px; }
+.ua-zero { color: var(--rp-muted); }
+.ua-chev { display: inline-block; color: var(--rp-muted); transition: transform .15s; font-size: 16px; line-height: 1; }
+.ua-chev.open { transform: rotate(90deg); }
+.ua-detail td { background: var(--rp-surface2); padding: 14px 16px 18px 60px; white-space: normal; }
+.ua-tl { display: flex; flex-direction: column; gap: 10px; padding-left: 20px; border-left: 2px solid var(--rp-border); }
+.ua-tl-item { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; position: relative; font-size: 13px; }
+.ua-tl-item::before { content: ''; position: absolute; left: -26px; top: 5px; width: 10px; height: 10px; border-radius: 50%; background: var(--rp-accent); border: 2px solid var(--rp-surface2); }
+.ua-tl-time { font-weight: 600; font-variant-numeric: tabular-nums; min-width: 48px; }
+.ua-tl-what { color: var(--rp-muted); font-size: 12.5px; max-width: 680px; white-space: normal; }
+.ua-hint { margin-top: 12px; font-size: 12px; color: var(--rp-muted); }
+.ua-hint.warn { color: var(--rp-amber); }
+.rp-badge-gray { background: color-mix(in srgb, var(--rp-muted) 16%, transparent); color: var(--rp-muted); }
 .rp-chart-note, .rp-note { margin-top: 10px; font-size: 12px; color: var(--rp-muted); }
 .rp-note { margin: 0 0 14px; padding: 10px 14px; border-radius: 12px; border: 1px dashed var(--rp-border); }
 
@@ -599,6 +624,149 @@ function activityActionLabel(action) {
   return ACTIVITY_ACTION_LABELS[action] || prettify(action);
 }
 
+// ── User Activity helpers ─────────────────────────────────────────────────
+// Actions an admin should notice: deletions, permanent erases, permission /
+// role / agent changes, suspensions and rejections.
+const SENSITIVE_ACTION = /delet|erase|remov|permission|suspend|reject|set_agent|manage_/i;
+const isSensitiveAction = (a) => SENSITIVE_ACTION.test(String(a || ''));
+
+// Badge colour for a breakdown/audit action: reads are grey, creates green,
+// edits blue, deletions/erases red.
+function activityTone(action) {
+  const a = String(action || '');
+  if (/delet|erase|remov/i.test(a)) return 'red';
+  if (a.startsWith('audit:')) {
+    const k = actionKind(a.slice(6));
+    return k === 'amber' ? 'blue' : k;
+  }
+  if (a === 'message_sent' || a === 'maintenance_request') return 'green';
+  return 'gray';
+}
+
+const clockTime = (d) => d.toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' });
+
+// Expanded row: what this person did between this login and their next one.
+function SessionTimeline({ s, auditEarliest }) {
+  const isTenant = s.role === 'tenant';
+  const crumbs = s.breakdown || [];
+  const checks = crumbs.filter(b => !String(b.action).startsWith('audit:'));
+  const hasAudit = crumbs.some(b => String(b.action).startsWith('audit:'));
+  const olderThanHistory = !isTenant && s._d && auditEarliest && s._d < auditEarliest;
+  const missing = !isTenant && hasAudit && s.events.length === 0;
+  return (
+    <>
+      <div className="ua-tl">
+        {s._d && <div className="ua-tl-item"><span className="ua-tl-time">{clockTime(s._d)}</span><span>Logged in</span></div>}
+        {s.events.map((e, i) => {
+          const detail = changesText(e.changes);
+          return (
+            <div className="ua-tl-item" key={e.id ?? i}>
+              <span className="ua-tl-time">{clockTime(e._t)}</span>
+              <span className={`rp-badge rp-badge-${activityTone('audit:' + e.action)}`}>{actionLabel(e.action)}</span>
+              <span className="au-rec">{prettify(e.entity_type)}{e.entity_id ? ` #${e.entity_id}` : ''}</span>
+              {detail !== '—' && <span className="ua-tl-what">{detail}</span>}
+            </div>
+          );
+        })}
+        {checks.length > 0 && (
+          <div className="ua-tl-item">
+            <span className="ua-tl-time">—</span>
+            <span className="ua-tl-what">Also checked: {checks.map(b => `${b.count} ${activityActionLabel(b.action).toLowerCase()}`).join(', ')}</span>
+          </div>
+        )}
+        {!s._d && <div className="ua-tl-item"><span className="ua-tl-what">This activity happened before logins were tracked.</span></div>}
+      </div>
+      {checks.some(b => b.action === 'report_viewed') && <div className="ua-hint">Which report or page was opened isn't recorded in this log yet.</div>}
+      {(olderThanHistory || missing) && (
+        <div className="ua-hint warn">
+          The loaded audit history{auditEarliest ? ` only goes back to ${auditEarliest.toLocaleDateString('en-KE')}` : ' does not cover this login'}, so the changes above may be incomplete.
+        </div>
+      )}
+      {isTenant && crumbs.length > 0 && <div className="ua-hint">Tenant activity is summarised, not itemised.</div>}
+    </>
+  );
+}
+
+// One row per login; click to expand into a timeline of what they did.
+function ActivityTable({ rows, open, toggle, onPickUser, auditEarliest }) {
+  const ROLE_LABELS = { tenant: 'Tenant', admin: 'Admin', landlord: 'Landlord', agent: 'Agent', caretaker: 'Caretaker' };
+  let lastDay = '';
+  return (
+    <div className="rp-scroll">
+      <table className="rp-table au ua">
+        <thead>
+          <tr>{['Login', 'User', 'Activity', 'Flags', ''].map((h, i) => <th key={i} className="static">{h}</th>)}</tr>
+        </thead>
+        <tbody>
+          {rows.flatMap(r => {
+            const s = r._session;
+            const out = [];
+            const day = s._d ? dayLabel(s._d) : 'Before tracking began';
+            if (day !== lastDay) {
+              lastDay = day;
+              out.push(<tr className="au-day" key={`day-${day}`}><td colSpan={5}>{day}</td></tr>);
+            }
+            const isOpen = !!open[s._id];
+            const crumbs = s.breakdown || [];
+            const shown = isOpen ? crumbs : crumbs.slice(0, 4);
+            out.push(
+              <tr key={s._id} className="ua-row" tabIndex={0} onClick={() => toggle(s._id)}
+                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(s._id); } }}>
+                <td>
+                  {s._d ? (
+                    <>
+                      <div className="au-time">{clockTime(s._d)}</div>
+                      <div className="au-ago" title={s._d.toLocaleString('en-KE')}>{timeAgo(s._d)}</div>
+                    </>
+                  ) : <span className="au-muted">Unknown</span>}
+                </td>
+                <td>
+                  <div className="ua-user">
+                    <span className="au-avatar" aria-hidden="true">{initials(s.user_name)}</span>
+                    <div>
+                      <button type="button" className="ua-name" title="Show only this person"
+                        onClick={e => { e.stopPropagation(); onPickUser(`${s.role}:${s.user_id}`, s.user_name); }}>{s.user_name}</button>
+                      <div className="ua-role">{ROLE_LABELS[s.role] || prettify(s.role)}</div>
+                    </div>
+                  </div>
+                </td>
+                <td>
+                  {s.activity_count > 0 ? (
+                    <div className="ua-chips">
+                      {shown.map(b => (
+                        <span key={b.action} className={`rp-badge rp-badge-${activityTone(b.action)}`}>
+                          <b>{b.count}</b>{activityActionLabel(b.action).toLowerCase()}
+                        </span>
+                      ))}
+                      {!isOpen && crumbs.length > shown.length && <span className="au-muted">+{crumbs.length - shown.length} more</span>}
+                    </div>
+                  ) : <span className="ua-zero">No activity</span>}
+                </td>
+                <td>
+                  {s.flags.length ? (
+                    <div className="ua-flags">
+                      {s.flags.map(f => <span key={f.key} className={`rp-badge rp-badge-${f.tone}`}>⚑ {f.label}</span>)}
+                    </div>
+                  ) : <span className="au-muted">—</span>}
+                </td>
+                <td><span className={`ua-chev${isOpen ? ' open' : ''}`} aria-hidden="true">›</span></td>
+              </tr>
+            );
+            if (isOpen) {
+              out.push(
+                <tr className="ua-detail" key={`d-${s._id}`}>
+                  <td colSpan={5}><SessionTimeline s={s} auditEarliest={auditEarliest} /></td>
+                </tr>
+              );
+            }
+            return out;
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 // Formats one audit value for display. Anything that looks like a secret is masked.
 function fmtVal(field, v) {
   if (SENSITIVE_FIELD.test(field)) return '••••••';
@@ -771,6 +939,10 @@ export default function Reports() {
   const [audit, setAudit] = useState({ range: '30d', action: 'all', entity: 'all', user: 'all' });
   // User Activity report's own role filter (kept out of `filters` for the same reason `audit` is)
   const [activityRole, setActivityRole] = useState('all');
+  const [activityRange, setActivityRange] = useState('30d');   // today | 7d | 30d | all
+  const [activityFocus, setActivityFocus] = useState('all');   // all | active | changes | sensitive | flagged
+  const [activityUser, setActivityUser]   = useState(null);    // { key: 'role:id', name } — "show only this person"
+  const [activityOpen, setActivityOpen]   = useState({});      // expanded session rows
   const [historyTenantId, setHistoryTenantId] = useState('');
   const [auditOpen, setAuditOpen] = useState({});
   const [sortCol, setSortCol] = useState(null);
@@ -1006,6 +1178,7 @@ export default function Reports() {
   let occFileBase = 'occupancy';   // Occupancy CSV filename; gains the property name when filtered
   let ownerMulti = false;   // Owner Statement: more than one owner in view (shows the Owner column + filter)
   let auditOptions = { actions: [], entities: [], users: [] };
+  let activityMeta = null;   // extra data the User Activity table needs (earliest audit entry loaded)
 
   if (data.payments) {
     const { tenants, payments, houses, requests, plots, expenses, utilities = [], riskData = [], users, deposits, auditLog, caretakerPlots, plotPermissions, userActivity, vendors = [] } = data;
@@ -2271,21 +2444,78 @@ export default function Reports() {
     }
 
     if (active === 'useractivity') {
-      // One row per login "session" across BOTH tenants and staff: the
-      // login time plus a count of what that person did afterwards —
-      // 'checked' actions (statement views, report views, bulk downloads,
-      // notice reads) and 'updated' actions (everything already tracked in
-      // Audit Trail) side by side. Deliberately not an estimated session
-      // duration — neither the tenant portal nor the staff dashboard track
-      // logout (stateless JWTs), so a duration would just be a guess.
+      // One row per login "session" across BOTH tenants and staff. A session
+      // runs from a login until that person's next login (neither portal
+      // tracks logout — stateless JWTs — so there is no real duration).
+      // Staff sessions are expanded into a timeline by matching Audit Trail
+      // entries (same user, inside the session window); "checked" actions
+      // (report views, statement views, …) only come as counts for now.
       const ROLE_LABELS = { tenant: 'Tenant', admin: 'Admin', landlord: 'Landlord', agent: 'Agent', caretaker: 'Caretaker' };
-      const all = (userActivity || [])
-        .map((x, i) => ({ ...x, _d: x.login_at ? new Date(x.login_at) : null, _id: i }))
+      const now = new Date();
+      const sessionsAll = (userActivity || []).map((x, i) => ({ ...x, _d: x.login_at ? new Date(x.login_at) : null, _id: i }));
+
+      // Each person's login times (ascending) and logins per day.
+      const loginsByKey = {}, loginsPerDay = {};
+      sessionsAll.forEach(s => {
+        if (!s._d) return;
+        const k = `${s.role}:${s.user_id}`;
+        (loginsByKey[k] = loginsByKey[k] || []).push(+s._d);
+        const dk = `${k}:${s._d.toDateString()}`;
+        loginsPerDay[dk] = (loginsPerDay[dk] || 0) + 1;
+      });
+      Object.values(loginsByKey).forEach(a => a.sort((p, q) => p - q));
+
+      // Audit entries per staff user (ascending) + how far back the loaded history goes.
+      const auditByUser = {};
+      let auditEarliest = null;
+      (auditLog || []).forEach(a => {
+        if (a.user_id == null || !a.created_at) return;
+        const t = new Date(a.created_at);
+        if (!auditEarliest || t < auditEarliest) auditEarliest = t;
+        (auditByUser[a.user_id] = auditByUser[a.user_id] || []).push({ ...a, _t: t });
+      });
+      Object.values(auditByUser).forEach(a => a.sort((p, q) => p._t - q._t));
+      activityMeta = { auditEarliest };
+
+      const eventsFor = (s) => {
+        if (!s._d || s.role === 'tenant') return [];
+        const ts = loginsByKey[`${s.role}:${s.user_id}`] || [];
+        const i = ts.indexOf(+s._d);
+        const end = i >= 0 && i < ts.length - 1 ? ts[i + 1] : Infinity;
+        return (auditByUser[s.user_id] || []).filter(e => e._t >= s._d && e._t < end);
+      };
+
+      const flagsFor = (s) => {
+        const f = [];
+        if ((s.breakdown || []).some(b => isSensitiveAction(b.action))) f.push({ key: 'sensitive', label: 'Sensitive action', tone: 'red' });
+        if (s._d && (s._d.getHours() < 6 || s._d.getHours() >= 21)) f.push({ key: 'offhours', label: 'Off-hours login', tone: 'amber' });
+        if (s._d && loginsPerDay[`${s.role}:${s.user_id}:${s._d.toDateString()}`] >= 5) f.push({ key: 'many', label: '5+ logins that day', tone: 'amber' });
+        return f;
+      };
+
+      const todayStart = new Date(now); todayStart.setHours(0, 0, 0, 0);
+      const rangeStart = activityRange === 'today' ? todayStart
+        : activityRange === '7d' ? new Date(now - 7 * 864e5)
+        : activityRange === '30d' ? new Date(now - 30 * 864e5) : null;
+
+      let filtered = sessionsAll
+        .filter(s => !rangeStart || (s._d && s._d >= rangeStart))
+        .filter(s => activityRole === 'all' || s.role === activityRole)
+        .filter(s => !activityUser || `${s.role}:${s.user_id}` === activityUser.key)
+        .map(s => ({ ...s, events: eventsFor(s), flags: flagsFor(s) }))
         .sort((a, b) => (b._d || 0) - (a._d || 0));
 
-      const filtered = activityRole === 'all' ? all : all.filter(x => x.role === activityRole);
+      if (activityFocus === 'active')         filtered = filtered.filter(s => s.activity_count > 0);
+      else if (activityFocus === 'changes')   filtered = filtered.filter(s => s.events.length > 0 || (s.breakdown || []).some(b => String(b.action).startsWith('audit:')));
+      else if (activityFocus === 'sensitive') filtered = filtered.filter(s => s.flags.some(f => f.key === 'sensitive'));
+      else if (activityFocus === 'flagged')   filtered = filtered.filter(s => s.flags.length > 0);
 
-      columns = ['Name', 'Role', 'Login Time', 'Activity Count', 'Breakdown'];
+      const eventLine = (e) => {
+        const detail = changesText(e.changes);
+        return `${clockTime(e._t)} ${actionLabel(e.action)} (${prettify(e.entity_type)}${e.entity_id ? ' #' + e.entity_id : ''})${detail !== '—' ? ': ' + detail : ''}`;
+      };
+
+      columns = ['Name', 'Role', 'Login Time', 'Activity Count', 'Breakdown', 'Details', 'Flags'];
       rows = filtered.map(s => ({
         Name: s.user_name,
         Role: ROLE_LABELS[s.role] || prettify(s.role),
@@ -2294,23 +2524,31 @@ export default function Reports() {
         Breakdown: (s.breakdown || [])
           .map(b => `${b.count} ${activityActionLabel(b.action).toLowerCase()}`)
           .join(', ') || '—',
+        Details: s.events.length ? s.events.map(eventLine).join(' | ') : '—',
+        Flags: s.flags.map(f => f.label).join(', ') || '—',
+        _session: s,
       }));
 
+      // "Active now" = a login or a recorded change in the last 15 minutes (ignores the filters on purpose).
+      const cutoff = now - 15 * 60 * 1000;
+      const activeNow = new Set();
+      sessionsAll.forEach(s => { if (s._d && s._d >= cutoff) activeNow.add(`${s.role === 'tenant' ? 't' : 'u'}:${s.user_id}`); });
+      (auditLog || []).forEach(a => { if (a.user_id != null && a.created_at && new Date(a.created_at) >= cutoff) activeNow.add(`u:${a.user_id}`); });
+
       const totalLogins = filtered.filter(s => s._d).length;
-      const totalActivity = filtered.reduce((sum, s) => sum + s.activity_count, 0);
-      const activeUsers = new Set(filtered.map(s => `${s.role}:${s.user_id}`)).size;
+      const sensitiveCount = filtered.reduce((sum, s) => sum + (s.breakdown || []).filter(b => isSensitiveAction(b.action)).reduce((n, b) => n + b.count, 0), 0);
       const byUser = {};
-      filtered.forEach(s => { const k = s.user_name; byUser[k] = (byUser[k] || 0) + s.activity_count; });
+      filtered.forEach(s => { byUser[s.user_name] = (byUser[s.user_name] || 0) + s.activity_count; });
       const topUser = Object.entries(byUser).sort((a, b) => b[1] - a[1])[0];
 
       summary = [
         { label: 'Total Logins', value: totalLogins, color: 'var(--primary)' },
-        { label: 'Users With Activity', value: activeUsers, color: 'var(--blue)' },
-        { label: 'Total Activity Events', value: totalActivity, color: 'var(--green)' },
-        { label: 'Most Active', value: topUser ? `${topUser[0]} (${topUser[1]})` : '—', color: 'var(--amber)' },
+        { label: 'Active Now (15 min)', value: activeNow.size, color: 'var(--blue)' },
+        { label: 'Sensitive Actions', value: sensitiveCount, color: sensitiveCount ? 'var(--red)' : 'var(--green)' },
+        { label: 'Most Active', value: topUser && topUser[1] > 0 ? `${topUser[0]} (${topUser[1]})` : '—', color: 'var(--amber)' },
       ];
       title = 'User Activity';
-      note = 'Newest login first. Shows login time plus a count of activity since that login — not an estimated session duration.';
+      note = 'Click a login to see what that person did. A session runs from one login to that person’s next login — not an estimated duration. Click a name to show only that person. Flags: deletions, erases and permission changes; logins before 6am or after 9pm; 5+ logins in a day.';
     }
     if (active === 'comparison') {
       const periodTotal = (year, month, arrData, dateField) => arrData.filter(x => {
@@ -2529,14 +2767,34 @@ export default function Reports() {
           )}
 
           {active === 'useractivity' && (
-            <select className="rp-select" value={activityRole} onChange={e => setActivityRole(e.target.value)}>
-              <option value="all">All users</option>
-              <option value="tenant">Tenants</option>
-              <option value="admin">Admins</option>
-              <option value="landlord">Landlords</option>
-              <option value="agent">Agents</option>
-              <option value="caretaker">Caretakers</option>
-            </select>
+            <>
+              <select className="rp-select" value={activityRange} onChange={e => setActivityRange(e.target.value)} aria-label="Date range">
+                <option value="today">Today</option>
+                <option value="7d">Last 7 days</option>
+                <option value="30d">Last 30 days</option>
+                <option value="all">All time</option>
+              </select>
+              <select className="rp-select" value={activityRole} onChange={e => setActivityRole(e.target.value)} aria-label="Role">
+                <option value="all">All users</option>
+                <option value="tenant">Tenants</option>
+                <option value="admin">Admins</option>
+                <option value="landlord">Landlords</option>
+                <option value="agent">Agents</option>
+                <option value="caretaker">Caretakers</option>
+              </select>
+              <select className="rp-select" value={activityFocus} onChange={e => setActivityFocus(e.target.value)} aria-label="Show">
+                <option value="all">All logins</option>
+                <option value="active">Hide logins with no activity</option>
+                <option value="changes">Made changes</option>
+                <option value="sensitive">Sensitive actions only</option>
+                <option value="flagged">Flagged only</option>
+              </select>
+              {activityUser && (
+                <button type="button" className="rp-btn" onClick={() => setActivityUser(null)} title="Show everyone again">
+                  {activityUser.name} ✕
+                </button>
+              )}
+            </>
           )}
 
           {active === 'paymenthistory' && (() => {
@@ -2828,12 +3086,15 @@ export default function Reports() {
                 ) : (
                   <>
                     <strong>{tableSearch ? 'No matches' : active === 'audittrail' ? 'No activity found' : active === 'useractivity' ? 'No activity found' : active === 'paymenthistory' ? 'No tenant selected' : active === 'assignments' && !isAdminOrAgent ? 'Not available' : 'No data for these filters'}</strong>
-                    {tableSearch ? 'Try a different search term.' : active === 'audittrail' ? 'Try a longer date range or clear a filter.' : active === 'useractivity' ? 'No one has logged in since this feature shipped yet.' : active === 'paymenthistory' ? 'Pick a tenant above to see their payment and deposit history.' : active === 'assignments' && !isAdminOrAgent ? 'This report is only available to admin and agent accounts.' : 'Change the period or filters above to see results.'}
+                    {tableSearch ? 'Try a different search term.' : active === 'audittrail' ? 'Try a longer date range or clear a filter.' : active === 'useractivity' ? ((data.userActivity || []).length ? 'Nothing matches these filters. Try a longer date range or set Show to All logins.' : 'No one has logged in since this feature shipped yet.') : active === 'paymenthistory' ? 'Pick a tenant above to see their payment and deposit history.' : active === 'assignments' && !isAdminOrAgent ? 'This report is only available to admin and agent accounts.' : 'Change the period or filters above to see results.'}
                   </>
                 )}
               </div>
             ) : active === 'audittrail' ? (
               <AuditTable rows={visibleRows} open={auditOpen} toggle={(id) => setAuditOpen(o => ({ ...o, [id]: !o[id] }))} />
+            ) : active === 'useractivity' ? (
+              <ActivityTable rows={visibleRows} open={activityOpen} toggle={(id) => setActivityOpen(o => ({ ...o, [id]: !o[id] }))}
+                onPickUser={(key, name) => setActivityUser({ key, name })} auditEarliest={activityMeta?.auditEarliest} />
             ) : (
               <div className="rp-scroll">
                 <table className="rp-table">
