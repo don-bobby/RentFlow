@@ -388,6 +388,8 @@ export default function Payments() {
     failed:    isDark ? hexToRgba('#dc2626', 0.2) : 'var(--red-light, #fee2e2)',
   };
   const monthName   = (y, m) => new Date(y, m - 1, 1).toLocaleString('en-KE', { month: 'long', year: 'numeric' });
+  // Compact form for the table's Allocated To badge: "October 26" instead of "October 2026"
+  const shortMonthName = (y, m) => `${new Date(y, m - 1, 1).toLocaleString('en-KE', { month: 'long' })} ${String(y).slice(-2)}`;
 
   const activeTenants = tenants.filter(t => t.is_active);
 
@@ -538,7 +540,7 @@ export default function Payments() {
                   <td style={{ padding: '12px 16px', fontWeight: 700, color: 'var(--green, #16a34a)', fontSize: 15 }}>KES {parseFloat(p.amount).toLocaleString()}</td>
                   <td style={{ padding: '12px 16px' }}>
                     {p.for_year && p.for_month ? (
-                      <span style={{ background: isDark ? hexToRgba('#1b6b45', 0.22) : 'var(--primary-light)', color: isDark ? '#8fd1ad' : 'var(--primary, #1b6b45)', padding: '3px 10px', borderRadius: 99, fontSize: 12, fontWeight: 600 }}>{monthName(p.for_year, p.for_month)}</span>
+                      <span style={{ background: isDark ? hexToRgba('#1b6b45', 0.22) : 'var(--primary-light)', color: isDark ? '#8fd1ad' : 'var(--primary, #1b6b45)', padding: '3px 10px', borderRadius: 99, fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}>{shortMonthName(p.for_year, p.for_month)}</span>
                     ) : p.status === 'matched' && can('payments.record_manual', p.plot_id) ? (
                       <button
                         onClick={() => { setAllocateModal(p); setAllocateError(''); const d = new Date(); setAllocateYear(d.getFullYear()); setAllocateMonth(d.getMonth() + 1); }}
