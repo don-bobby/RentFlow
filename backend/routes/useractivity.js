@@ -29,16 +29,24 @@ function groupIntoSessions(events) {
   events.sort((a, b) => new Date(a.at) - new Date(b.at));
   const sessions = [];
   let current = null;
-  const preLogin = { login_at: null, breakdown: {} };
+  const preLogin = { login_at: null, breakdown: {}, checks: [] };
 
   for (const ev of events) {
     if (ev.action === 'login') {
       if (current) sessions.push(current);
-      current = { login_at: ev.at, breakdown: {} };
+      current = { login_at: ev.at, breakdown: {}, checks: [] };
       continue;
     }
     const bucket = current || preLogin;
     bucket.breakdown[ev.action] = (bucket.breakdown[ev.action] || 0) + 1;
+    // Keep the individual "checked" events (report opened, statement viewed…)
+    // with their time and detail (e.g. the report's name). audit_log entries
+    // are skipped — the frontend already matches those to the session with
+    // their full before/after changes. Capped so one busy session can't
+    // bloat the response.
+    if (!String(ev.action).startsWith('audit:') && bucket.checks.length < 300) {
+      bucket.checks.push({ action: ev.action, at: ev.at, detail: ev.detail || null });
+    }
   }
   if (current) sessions.push(current);
   if (Object.keys(preLogin.breakdown).length) sessions.push(preLogin);
@@ -59,6 +67,7 @@ function toRows(sessions, { userType, role, userId, userName, subtitle }) {
       login_at: s.login_at,
       activity_count: breakdown.reduce((sum, b) => sum + b.count, 0),
       breakdown,
+      checks: s.checks,
     };
   });
 }
@@ -81,10 +90,10 @@ router.get('/', auth, requireAdmin, async (req, res) => {
       usersRes, staffLogRes, auditRes,
     ] = await Promise.all([
       pool.query(`SELECT t.id, t.full_name, h.unit_number FROM tenants t LEFT JOIN houses h ON t.house_id = h.id`),
-      pool.query(`SELECT tenant_id, action, created_at FROM tenant_activity_log ORDER BY tenant_id, created_at ASC`),
+      pool.query(`SELECT * FROM tenant_activity_log ORDER BY tenant_id, created_at ASC`),
       pool.query(`SELECT tenant_id, read_at AS created_at FROM notice_reads ORDER BY tenant_id, read_at ASC`),
       pool.query(`SELECT id, name, email, role FROM users`),
-      pool.query(`SELECT user_id, action, created_at FROM staff_activity_log ORDER BY user_id, created_at ASC`),
+      pool.query(`SELECT * FROM staff_activity_log ORDER BY user_id, created_at ASC`),
       pool.query(`SELECT user_id, action, created_at FROM audit_log WHERE user_id IS NOT NULL ORDER BY user_id, created_at ASC`),
     ]);
 
@@ -93,7 +102,7 @@ router.get('/', auth, requireAdmin, async (req, res) => {
 
     // ── Tenant side ──────────────────────────────────────────────────────
     const tenantEvents = {};
-    for (const row of tenantLogRes.rows) (tenantEvents[row.tenant_id] ||= []).push({ action: row.action, at: row.created_at });
+    for (const row of tenantLogRes.rows) (tenantEvents[row.tenant_id] ||= []).push({ action: row.action, at: row.created_at, detail: row.detail });
     for (const row of noticeReadsRes.rows) (tenantEvents[row.tenant_id] ||= []).push({ action: 'notice_read', at: row.created_at });
 
     let rows = [];
@@ -109,7 +118,7 @@ router.get('/', auth, requireAdmin, async (req, res) => {
 
     // ── Staff side ───────────────────────────────────────────────────────
     const staffEvents = {};
-    for (const row of staffLogRes.rows) (staffEvents[row.user_id] ||= []).push({ action: row.action, at: row.created_at });
+    for (const row of staffLogRes.rows) (staffEvents[row.user_id] ||= []).push({ action: row.action, at: row.created_at, detail: row.detail });
     for (const row of auditRes.rows) (staffEvents[row.user_id] ||= []).push({ action: `audit:${row.action}`, at: row.created_at });
 
     for (const [userId, events] of Object.entries(staffEvents)) {

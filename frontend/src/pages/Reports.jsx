@@ -645,38 +645,64 @@ function activityTone(action) {
 
 const clockTime = (d) => d.toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' });
 
+// Merges a session's audit-log changes (matched client-side) with its tracked
+// "checked" events (report opened, statement viewed… from /user-activity) into
+// one time-ordered list.
+function buildTimeline(s) {
+  const items = [];
+  (s.events || []).forEach(e => {
+    const detail = changesText(e.changes);
+    items.push({
+      t: e._t, action: 'audit:' + e.action, label: actionLabel(e.action),
+      record: `${prettify(e.entity_type)}${e.entity_id ? ` #${e.entity_id}` : ''}`,
+      detail: detail !== '—' ? detail : null,
+    });
+  });
+  (s.checks || []).forEach(c => {
+    const t = new Date(c.at);
+    if (isNaN(t)) return;
+    items.push({
+      t, action: c.action, record: null,
+      label: c.action === 'report_viewed' && c.detail ? `Opened ${c.detail}`
+        : `${activityActionLabel(c.action)}${c.detail ? `: ${c.detail}` : ''}`,
+      detail: null,
+    });
+  });
+  return items.sort((x, y) => x.t - y.t);
+}
+
 // Expanded row: what this person did between this login and their next one.
 function SessionTimeline({ s, auditEarliest }) {
   const isTenant = s.role === 'tenant';
   const crumbs = s.breakdown || [];
-  const checks = crumbs.filter(b => !String(b.action).startsWith('audit:'));
+  const haveChecks = Array.isArray(s.checks);                       // older backend: counts only
+  const countOnly = haveChecks ? [] : crumbs.filter(b => !String(b.action).startsWith('audit:'));
   const hasAudit = crumbs.some(b => String(b.action).startsWith('audit:'));
+  const unnamed = haveChecks && s.checks.some(c => c.action === 'report_viewed' && !c.detail);
   const olderThanHistory = !isTenant && s._d && auditEarliest && s._d < auditEarliest;
   const missing = !isTenant && hasAudit && s.events.length === 0;
   return (
     <>
       <div className="ua-tl">
         {s._d && <div className="ua-tl-item"><span className="ua-tl-time">{clockTime(s._d)}</span><span>Logged in</span></div>}
-        {s.events.map((e, i) => {
-          const detail = changesText(e.changes);
-          return (
-            <div className="ua-tl-item" key={e.id ?? i}>
-              <span className="ua-tl-time">{clockTime(e._t)}</span>
-              <span className={`rp-badge rp-badge-${activityTone('audit:' + e.action)}`}>{actionLabel(e.action)}</span>
-              <span className="au-rec">{prettify(e.entity_type)}{e.entity_id ? ` #${e.entity_id}` : ''}</span>
-              {detail !== '—' && <span className="ua-tl-what">{detail}</span>}
-            </div>
-          );
-        })}
-        {checks.length > 0 && (
+        {(s.timeline || []).map((it, i) => (
+          <div className="ua-tl-item" key={i}>
+            <span className="ua-tl-time">{clockTime(it.t)}</span>
+            <span className={`rp-badge rp-badge-${activityTone(it.action)}`}>{it.label}</span>
+            {it.record && <span className="au-rec">{it.record}</span>}
+            {it.detail && <span className="ua-tl-what">{it.detail}</span>}
+          </div>
+        ))}
+        {countOnly.length > 0 && (
           <div className="ua-tl-item">
             <span className="ua-tl-time">—</span>
-            <span className="ua-tl-what">Also checked: {checks.map(b => `${b.count} ${activityActionLabel(b.action).toLowerCase()}`).join(', ')}</span>
+            <span className="ua-tl-what">Also checked: {countOnly.map(b => `${b.count} ${activityActionLabel(b.action).toLowerCase()}`).join(', ')}</span>
           </div>
         )}
         {!s._d && <div className="ua-tl-item"><span className="ua-tl-what">This activity happened before logins were tracked.</span></div>}
       </div>
-      {checks.some(b => b.action === 'report_viewed') && <div className="ua-hint">Which report or page was opened isn't recorded in this log yet.</div>}
+      {countOnly.some(b => b.action === 'report_viewed') && <div className="ua-hint">Which report or page was opened isn't recorded in this log yet.</div>}
+      {unnamed && <div className="ua-hint">Some report views were recorded without a name.</div>}
       {(olderThanHistory || missing) && (
         <div className="ua-hint warn">
           The loaded audit history{auditEarliest ? ` only goes back to ${auditEarliest.toLocaleDateString('en-KE')}` : ' does not cover this login'}, so the changes above may be incomplete.
@@ -2502,7 +2528,7 @@ export default function Reports() {
         .filter(s => !rangeStart || (s._d && s._d >= rangeStart))
         .filter(s => activityRole === 'all' || s.role === activityRole)
         .filter(s => !activityUser || `${s.role}:${s.user_id}` === activityUser.key)
-        .map(s => ({ ...s, events: eventsFor(s), flags: flagsFor(s) }))
+        .map(s => { const base = { ...s, events: eventsFor(s) }; return { ...base, flags: flagsFor(s), timeline: buildTimeline(base) }; })
         .sort((a, b) => (b._d || 0) - (a._d || 0));
 
       if (activityFocus === 'active')         filtered = filtered.filter(s => s.activity_count > 0);
@@ -2510,10 +2536,7 @@ export default function Reports() {
       else if (activityFocus === 'sensitive') filtered = filtered.filter(s => s.flags.some(f => f.key === 'sensitive'));
       else if (activityFocus === 'flagged')   filtered = filtered.filter(s => s.flags.length > 0);
 
-      const eventLine = (e) => {
-        const detail = changesText(e.changes);
-        return `${clockTime(e._t)} ${actionLabel(e.action)} (${prettify(e.entity_type)}${e.entity_id ? ' #' + e.entity_id : ''})${detail !== '—' ? ': ' + detail : ''}`;
-      };
+      const timelineLine = (it) => `${clockTime(it.t)} ${it.label}${it.record ? ` (${it.record})` : ''}${it.detail ? ': ' + it.detail : ''}`;
 
       columns = ['Name', 'Role', 'Login Time', 'Activity Count', 'Breakdown', 'Details', 'Flags'];
       rows = filtered.map(s => ({
@@ -2524,7 +2547,7 @@ export default function Reports() {
         Breakdown: (s.breakdown || [])
           .map(b => `${b.count} ${activityActionLabel(b.action).toLowerCase()}`)
           .join(', ') || '—',
-        Details: s.events.length ? s.events.map(eventLine).join(' | ') : '—',
+        Details: s.timeline.length ? s.timeline.map(timelineLine).join(' | ') : '—',
         Flags: s.flags.map(f => f.label).join(', ') || '—',
         _session: s,
       }));
