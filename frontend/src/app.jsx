@@ -1,4 +1,7 @@
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Capacitor } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
 import Dashboard      from './pages/Dashboard';
 import Tenants        from './pages/Tenants';
 import Properties     from './pages/Properties';
@@ -234,9 +237,34 @@ function AppRoutes() {
 // button) were rendering invisible.
 initTheme();
 
+// Android apps only: the hardware/gesture Back button goes back a page instead of closing the
+// app. It only exits from a "home" screen (dashboard, login, tenant dashboard, listings).
+const EXIT_PATHS = ['/', '/login', '/tenant/login', '/tenant/dashboard', '/listings'];
+
+function NativeBackButton() {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const pathRef = useRef(pathname);
+  useEffect(() => { pathRef.current = pathname; }, [pathname]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let handle;
+    CapApp.addListener('backButton', () => {
+      if (EXIT_PATHS.includes(pathRef.current)) CapApp.exitApp();
+      else if (window.history.state?.idx > 0) navigate(-1);
+      else navigate('/', { replace: true });   // opened a page directly, nothing to go back to
+    }).then(h => { handle = h; });
+    return () => { handle?.remove(); };
+  }, [navigate]);
+
+  return null;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
+      <NativeBackButton />
       <AuthProvider>
         <AppRoutes />
       </AuthProvider>

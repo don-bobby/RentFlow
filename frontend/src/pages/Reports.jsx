@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, Fragment } from 'react';
 import { exportReportPdf } from '../utils/pdfReport';
 import API from '../services/api';
+import { saveBlob, isNativeApp } from '../utils/saveFile';
 import { useAuth } from '../context/AuthContext';
 import Icon, { IconInline } from '../components/Icon';
 
@@ -1132,24 +1133,15 @@ export default function Reports() {
       ...rows.map(r => headers.map(h => `"${String(r[h] ?? '').replace(/"/g, '""')}"`).join(','))
     ].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url  = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${filename}_${new Date().toISOString().split('T')[0]}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    saveBlob(blob, `${filename}_${new Date().toISOString().split('T')[0]}.csv`)
+      .catch(e => { console.error(e); alert('Could not save the file.'); });
   }
 
   async function downloadStatement(tenantId, name) {
     if (!tenantId) return;
     try {
       const res = await API.get(`/statements/${tenantId}`, { responseType: 'blob' });
-      const url = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `statement_${String(name || 'tenant').replace(/\s+/g, '_')}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
+      await saveBlob(new Blob([res.data], { type: 'application/pdf' }), `statement_${String(name || 'tenant').replace(/\s+/g, '_')}.pdf`);
     } catch (e) { console.error(e); alert('Could not generate statement.'); }
   }
 
@@ -1177,22 +1169,14 @@ export default function Reports() {
   async function downloadOwnerStatement() {
     try {
       const res = await API.get(`/statements/landlord?month=${ownerMonth}${ownerPlot !== 'all' ? `&plot_id=${ownerPlot}` : ''}`, { responseType: 'blob' });
-      const url = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
-      const a = document.createElement('a');
-      a.href = url; a.download = `owner_statement_${ownerPlot !== 'all' ? ((data?.plots || []).find(pl => String(pl.id) === String(ownerPlot))?.name || 'property').replace(/\s+/g, '_') + '_' : ''}${ownerMonth}.pdf`; a.click();
-      URL.revokeObjectURL(url);
+      await saveBlob(new Blob([res.data], { type: 'application/pdf' }), `owner_statement_${ownerPlot !== 'all' ? ((data?.plots || []).find(pl => String(pl.id) === String(ownerPlot))?.name || 'property').replace(/\s+/g, '_') + '_' : ''}${ownerMonth}.pdf`);
     } catch (e) { console.error(e); alert('Could not generate the owner statement (you may not have access to financial reports for these properties).'); }
   }
 
   async function downloadAllStatements() {
     try {
       const res = await API.get('/statements/bulk/all.zip', { responseType: 'blob' });
-      const url = URL.createObjectURL(new Blob([res.data], { type: 'application/zip' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `tenant_statements_${new Date().toISOString().split('T')[0]}.zip`;
-      a.click();
-      URL.revokeObjectURL(url);
+      await saveBlob(new Blob([res.data], { type: 'application/zip' }), `tenant_statements_${new Date().toISOString().split('T')[0]}.zip`);
     } catch (e) { console.error(e); alert('Could not generate statements.'); }
   }
 
@@ -3053,7 +3037,7 @@ export default function Reports() {
               {active !== 'unpaid' && active !== 'properties' && (
                 <button type="button" className="rp-btn" onClick={() => downloadPDF(columns, visibleRows, summary, title)} disabled={!columns.length} style={active === 'ownerstatement' ? { display: 'none' } : undefined}><IconInline name="📄" size={14} />Download PDF</button>
               )}
-              <button type="button" className="rp-btn" onClick={() => window.print()} title="Browser print of the on-screen page"><IconInline name="🖨️" size={14} />Print</button>
+              {!isNativeApp() && <button type="button" className="rp-btn" onClick={() => window.print()} title="Browser print of the on-screen page"><IconInline name="🖨️" size={14} />Print</button>}
 
               {/* Download button — Unpaid Rent gets one button with a CSV / PDF menu;
                   every other report keeps its separate CSV button for now. */}
