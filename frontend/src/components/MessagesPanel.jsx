@@ -130,7 +130,7 @@ export default function MessagesPanel({
 }) {
   const [query, setQuery] = useState('');
   const [draft, setDraft] = useState('');
-  const endRef = useRef(null);
+  const msgsRef = useRef(null);
   const inputRef = useRef(null);
 
   const filtered = useMemo(() => {
@@ -139,7 +139,11 @@ export default function MessagesPanel({
     return q ? sorted.filter(c => `${c.other_name || ''} ${c.last_message || ''}`.toLowerCase().includes(q)) : sorted;
   }, [conversations, query]);
 
-  useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [messages, active?.id]);
+  // Scroll only the thread itself. (scrollIntoView also scrolled the whole page, which made it jump on every refresh.)
+  useEffect(() => {
+    const el = msgsRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages.length, active?.id, loadingThread]);
 
   useEffect(() => {
     const el = inputRef.current;
@@ -240,7 +244,7 @@ export default function MessagesPanel({
                 </div>
               </header>
 
-              <div className="mp-msgs" role="log" aria-live="polite">
+              <div className="mp-msgs" role="log" aria-live="polite" ref={msgsRef}>
                 {loadingThread && messages.length === 0 && <div className="mp-sk" />}
                 {!loadingThread && messages.length === 0 && (
                   <div className="mp-empty"><p>No messages yet. Say hello to {name.split(' ')[0]}.</p></div>
@@ -262,7 +266,6 @@ export default function MessagesPanel({
                     </div>
                   );
                 })}
-                <div ref={endRef} />
               </div>
 
               <div className="mp-composer">

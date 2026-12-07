@@ -47,6 +47,9 @@ export default function Notices({ defaultTab = 'notices' }) {
   const [saving,        setSaving]        = useState(false);
   const [error,         setError]         = useState('');
   const pollRef        = useRef(null);
+  const activeIdRef    = useRef(null);   // which conversation is open right now (guards against late responses)
+  const lastSendRef    = useRef(0);      // when the last message was sent (a poll started before it must not overwrite it)
+  const handledNavRef  = useRef(null);   // which navigation (location.key) already opened its conversation
   const { user: me, can } = useAuth();
   const canPost = can('notices.create');
 
@@ -74,36 +77,50 @@ export default function Notices({ defaultTab = 'notices' }) {
   useEffect(() => { load(); }, []);
 
   // If we arrived here from the Chats panel with a specific conversation to open, select it
+  // Runs once per navigation: openConversation() refreshes `conversations`, and without this
+  // guard that re-triggered this effect forever, snapping back to the same conversation.
   useEffect(() => {
     const wantedId = location.state?.conversationId;
-    if (!wantedId || conversations.length === 0) return;
+    if (!wantedId || conversations.length === 0 || handledNavRef.current === location.key) return;
     const conv = conversations.find(c => c.id === wantedId);
     if (conv) {
+      handledNavRef.current = location.key;
       setTab('messages');
       openConversation(conv);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversations, location.state]);
+  }, [conversations, location.state, location.key]);
 
   // Poll for new messages when a conversation is open
   useEffect(() => {
-    if (!activeConv) { clearInterval(pollRef.current); return; }
+    const id = activeConv?.id;
+    if (!id) { clearInterval(pollRef.current); return; }
     pollRef.current = setInterval(async () => {
-      const res = await API.get(`/notices/conversations/${activeConv.id}/messages`);
-      setMessages(res.data.data || []);
+      const startedAt = Date.now();
+      try {
+        const res = await API.get(`/notices/conversations/${id}/messages`);
+        // Ignore the answer if the user switched conversation, or sent a message, while it was in flight.
+        if (activeIdRef.current !== id || lastSendRef.current > startedAt) return;
+        const fresh = res.data.data || [];
+        setMessages(prev => (
+          prev.length === fresh.length && prev[prev.length - 1]?.id === fresh[fresh.length - 1]?.id ? prev : fresh
+        ));
+      } catch (e) { /* a missed poll is fine, the next one will catch up */ }
     }, 8000);
     return () => clearInterval(pollRef.current);
-  }, [activeConv]);
+  }, [activeConv?.id]);
 
   async function openConversation(conv) {
+    const switching = activeIdRef.current !== conv.id;
+    activeIdRef.current = conv.id;
     setActiveConv(conv);
-    setMessages([]);
-    setLoadingThread(true);
+    if (switching) { setMessages([]); setLoadingThread(true); }   // only blank the thread when moving to a different person
     try {
       const [msgRes, crRes] = await Promise.all([
         API.get(`/notices/conversations/${conv.id}/messages`),
         API.get('/notices/conversations'),
       ]);
+      if (activeIdRef.current !== conv.id) return;                // user already clicked someone else
       setMessages(msgRes.data.data || []);
       const updated = crRes.data.data || [];
       setConversations(updated);
@@ -111,7 +128,7 @@ export default function Notices({ defaultTab = 'notices' }) {
       const full = updated.find(c => c.id === conv.id);
       if (full) setActiveConv(full);
     } catch (e) { console.error(e); }
-    finally { setLoadingThread(false); }
+    finally { if (activeIdRef.current === conv.id) setLoadingThread(false); }
   }
 
   async function sendMessage(text) {
@@ -119,7 +136,9 @@ export default function Notices({ defaultTab = 'notices' }) {
     setSending(true);
     try {
       const res = await API.post(`/notices/conversations/${activeConv.id}/messages`, { body: text });
-      setMessages(m => [...m, res.data.data]);
+      lastSendRef.current = Date.now();
+      const sent = res.data.data;
+      setMessages(m => (sent && m.some(x => x.id === sent.id) ? m : [...m, sent]));
       // Update conversation list
       setConversations(cs => cs.map(c => c.id === activeConv.id ? { ...c, last_message: text, last_message_at: new Date().toISOString() } : c));
     } catch (e) {
@@ -291,7 +310,7 @@ export default function Notices({ defaultTab = 'notices' }) {
           loadingThread={loadingThread}
           sending={sending}
           onSelect={id => { const c = conversations.find(x => x.id === id); if (c) openConversation(c); }}
-          onBack={() => setActiveConv(null)}
+          onBack={() => { activeIdRef.current = null; setActiveConv(null); }}
           onSend={sendMessage}
           onNew={() => setNewConvModal(true)}
         />
