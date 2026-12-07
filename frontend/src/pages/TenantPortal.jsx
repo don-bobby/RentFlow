@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { applyBrandTheme } from '../utils/brandTheme';
 import Icon, { IconInline } from '../components/Icon';
+import MessagesPanel from '../components/MessagesPanel';
 
 // ── Responsive hook (matches the one used in Layout.jsx) ──────────────────────
 function useBreakpoint() {
@@ -52,7 +53,8 @@ export default function TenantPortal() {
   const [conversations, setConversations] = useState([]);
   const [activeConv,    setActiveConv]    = useState(null);
   const [convMessages,  setConvMessages]  = useState([]);
-  const [msgInput,      setMsgInput]      = useState('');
+  const [loadingThread, setLoadingThread] = useState(false);
+  const [sending,        setSending]       = useState(false);
   const [unreadNotices, setUnreadNotices] = useState(0);
   const [contacts,      setContacts]      = useState([]);
   const [newMsgOpen,    setNewMsgOpen]    = useState(false);
@@ -226,6 +228,33 @@ export default function TenantPortal() {
     setActiveConv({ id: res.conversation_id, other_name: contact.name });
     const cRes = await tenantFetch('/notices/conversations/tenant');
     setConversations(cRes.data || []);
+  }
+
+  // Opens a conversation from the list and marks it read locally.
+  async function openConversation(c) {
+    const unread = parseInt(c.unread_count || 0);
+    setActiveConv(c);
+    setConvMessages([]);
+    setLoadingThread(true);
+    try {
+      const res = await tenantFetch(`/notices/conversations/${c.id}/messages/tenant`);
+      setConvMessages(res?.data || []);
+      setConversations(cs => cs.map(x => x.id === c.id ? { ...x, unread_count: 0 } : x));
+      setUnreadMsgs(u => Math.max(0, u - unread));
+    } catch (e) { console.error(e); }
+    finally { setLoadingThread(false); }
+  }
+
+  // Sends a message. Throws on failure so MessagesPanel puts the text back in the box.
+  async function sendTenantMessage(text) {
+    if (!text || !activeConv) return;
+    setSending(true);
+    try {
+      const res = await tenantFetch(`/notices/conversations/${activeConv.id}/messages/tenant`, { method: 'POST', body: JSON.stringify({ body: text }) });
+      if (!res?.data) throw new Error(res?.error || 'Could not send message.');
+      setConvMessages(m => [...m, res.data]);
+      setConversations(cs => cs.map(c => c.id === activeConv.id ? { ...c, last_message: text, last_message_at: new Date().toISOString() } : c));
+    } finally { setSending(false); }
   }
 
   useEffect(() => {
@@ -782,121 +811,45 @@ export default function TenantPortal() {
         )}
         {/* Messages */}
         {tab === 'Messages' && (
-          <div style={
-            isMobile
-              ? { display: 'flex', flexDirection: 'column', height: 'calc(100vh - 262px)', minHeight: 360, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 16, overflow: 'hidden' }
-              : { display: 'grid', gridTemplateColumns: '260px 1fr', gap: 12, height: 480 }
-          }>
-
-            {/* Conversation list — hidden on mobile once a conversation is open */}
-            {(!isMobile || !activeConv) && (
-              <div style={{ background: 'var(--surface)', borderRadius: isMobile ? 0 : 12, border: isMobile ? 'none' : '1px solid var(--border)', overflow: 'hidden', display: 'flex', flexDirection: 'column', flex: isMobile ? 1 : 'initial', minHeight: 0 }}>
-                <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'relative' }}>
-                  <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)' }}>Conversations</span>
-                  <button onClick={e => { e.stopPropagation(); setNewMsgOpen(o => !o); }} style={{ border: 'none', background: 'var(--primary)', color: '#fff', fontSize: 12, fontWeight: 700, padding: '4px 10px', borderRadius: 8, cursor: 'pointer' }}>+ New</button>
-                  {newMsgOpen && (
-                    <div onClick={e => e.stopPropagation()} style={{ position: 'absolute', top: '100%', right: 14, zIndex: 20, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, boxShadow: 'var(--shadow-lg, 0 8px 24px rgba(0,0,0,0.15))', minWidth: 200, overflow: 'hidden' }}>
-                      {contacts.length === 0 ? (
-                        <div style={{ padding: 14, fontSize: 12, color: 'var(--muted)' }}>No one to message yet.</div>
-                      ) : contacts.map(c => {
-                        const isAdmin = c.role === 'admin' || c.role === 'super_admin';
-                        const displayName = isAdmin ? 'Admin' : c.name;
-                        return (
-                          <button key={`${c.role}-${c.id}`} onClick={() => startConversation({ ...c, name: displayName })} className="tp-row"
-                            style={{ display: 'block', width: '100%', textAlign: 'left', padding: '10px 14px', border: 'none', background: 'transparent', cursor: 'pointer' }}>
-                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{displayName}</div>
-                            {!isAdmin && <div style={{ fontSize: 11, color: 'var(--muted)', textTransform: 'capitalize' }}>{c.role}</div>}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-                <div style={{ overflowY: 'auto', flex: 1 }}>
-                  {conversations.length === 0 ? (
-                    <div style={{ padding: 20, textAlign: 'center', color: 'var(--muted)', fontSize: 12 }}>No conversations yet.<br/>Reply to a notice to start one.</div>
-                  ) : conversations.map(c => {
-                    const unread = parseInt(c.unread_count || 0);
-                    const isActive = activeConv?.id === c.id;
-                    return (
-                      <div key={c.id} onClick={async () => {
-                        setActiveConv(c);
-                        const res = await tenantFetch(`/notices/conversations/${c.id}/messages/tenant`);
-                        setConvMessages(res.data || []);
-                        setConversations(cs => cs.map(x => x.id === c.id ? { ...x, unread_count: 0 } : x));
-                        setUnreadMsgs(u => Math.max(0, u - unread));
-                      }} className="tp-row" style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)', cursor: 'pointer', background: isActive && !isMobile ? 'var(--primary-light)' : 'transparent' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
-                          <span style={{ fontWeight: unread > 0 ? 700 : 500, fontSize: 13, color: 'var(--text)' }}>{c.other_name || 'Staff'}</span>
-                          {unread > 0 && <span style={{ background: 'var(--red)', color: '#fff', borderRadius: 99, fontSize: 10, fontWeight: 700, padding: '1px 6px' }}>{unread}</span>}
-                        </div>
-                        {c.notice_title && <div style={{ fontSize: 11, color: 'var(--primary)', fontWeight: 600, marginBottom: 2 }}>Re: {c.notice_title}</div>}
-                        <div style={{ fontSize: 11, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.last_message || 'No messages yet'}</div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Thread — on mobile, only shown once a conversation is selected */}
-            {(!isMobile || activeConv) && (
-              <div style={{ background: 'var(--surface)', borderRadius: isMobile ? 0 : 12, border: isMobile ? 'none' : '1px solid var(--border)', display: 'flex', flexDirection: 'column', overflow: 'hidden', flex: isMobile ? 1 : 'initial', minHeight: 0 }}>
-                {!activeConv ? (
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)', gap: 8 }}>
-                    <span style={{ fontSize: 36 }}><Icon name="💬" size={36} /></span>
-                    <p style={{ fontSize: 13 }}>Select a conversation</p>
+          <MessagesPanel
+            conversations={conversations}
+            active={activeConv}
+            messages={convMessages}
+            isMine={m => m.sender_type === 'tenant'}
+            isMobile={isMobile}
+            height={isMobile ? 'calc(100vh - 262px)' : 480}
+            listWidth="280px"
+            loadingThread={loadingThread}
+            sending={sending}
+            emptyHint="Tap + New to message your property manager or caretaker."
+            onSelect={id => { const c = conversations.find(x => x.id === id); if (c) openConversation(c); }}
+            onBack={() => setActiveConv(null)}
+            onSend={sendTenantMessage}
+            onNew={() => setNewMsgOpen(true)}
+            listAction={
+              <div style={{ position: 'relative' }}>
+                <button onClick={e => { e.stopPropagation(); setNewMsgOpen(o => !o); }}
+                  style={{ border: 'none', background: 'var(--primary)', color: '#fff', fontSize: 12, fontWeight: 700, padding: '5px 12px', borderRadius: 8, cursor: 'pointer' }}>+ New</button>
+                {newMsgOpen && (
+                  <div onClick={e => e.stopPropagation()} style={{ position: 'absolute', top: 'calc(100% + 6px)', right: 0, zIndex: 20, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, boxShadow: 'var(--shadow-lg, 0 8px 24px rgba(0,0,0,0.15))', minWidth: 200, overflow: 'hidden' }}>
+                    {contacts.length === 0 ? (
+                      <div style={{ padding: 14, fontSize: 12, color: 'var(--muted)' }}>No one to message yet.</div>
+                    ) : contacts.map(c => {
+                      const isAdmin = c.role === 'admin' || c.role === 'super_admin';
+                      const displayName = isAdmin ? 'Admin' : c.name;
+                      return (
+                        <button key={`${c.role}-${c.id}`} onClick={() => startConversation({ ...c, name: displayName })} className="tp-row"
+                          style={{ display: 'block', width: '100%', textAlign: 'left', padding: '10px 14px', border: 'none', background: 'transparent', cursor: 'pointer' }}>
+                          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{displayName}</div>
+                          {!isAdmin && <div style={{ fontSize: 11, color: 'var(--muted)', textTransform: 'capitalize' }}>{c.role}</div>}
+                        </button>
+                      );
+                    })}
                   </div>
-                ) : (
-                  <>
-                    <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10 }}>
-                      {isMobile && (
-                        <button onClick={() => setActiveConv(null)} style={{ border: 'none', background: 'transparent', fontSize: 20, cursor: 'pointer', color: 'var(--text)', padding: 0, lineHeight: 1 }}>←</button>
-                      )}
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)' }}>{activeConv.other_name || 'Staff'}</div>
-                        {activeConv.notice_title && <div style={{ fontSize: 11, color: 'var(--primary)', fontWeight: 600 }}>Re: {activeConv.notice_title}</div>}
-                      </div>
-                    </div>
-                    <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      {convMessages.map(m => {
-                        const isMe = m.sender_type === 'tenant';
-                        return (
-                          <div key={m.id} style={{ display: 'flex', flexDirection: isMe ? 'row-reverse' : 'row', gap: 6 }}>
-                            <div style={{ maxWidth: isMobile ? '85%' : '75%', padding: '8px 12px', borderRadius: isMe ? '12px 12px 4px 12px' : '12px 12px 12px 4px', background: isMe ? 'var(--primary)' : 'var(--surface2)', color: isMe ? '#fff' : 'var(--text)', fontSize: 13, lineHeight: 1.5 }}>
-                              {!isMe && <div style={{ fontSize: 10, fontWeight: 700, marginBottom: 3, color: 'var(--primary)' }}>{m.sender_name}</div>}
-                              {m.body}
-                              <div style={{ fontSize: 9, marginTop: 3, opacity: 0.6, textAlign: isMe ? 'right' : 'left' }}>
-                                {new Date(m.created_at).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' })}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <div style={{ padding: '10px 14px', borderTop: '1px solid var(--border)', display: 'flex', gap: 8 }}>
-                      <input value={msgInput} onChange={e => setMsgInput(e.target.value)}
-                        onKeyDown={async e => {
-                          if (e.key === 'Enter' && msgInput.trim()) {
-                            const res = await tenantFetch(`/notices/conversations/${activeConv.id}/messages/tenant`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body: msgInput.trim() }) });
-                            setConvMessages(m => [...m, res.data]);
-                            setMsgInput('');
-                          }
-                        }}
-                        placeholder="Type a message... (Enter to send)"
-                        style={{ flex: 1, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border)', fontSize: 13, outline: 'none', background: 'var(--surface2)', color: 'var(--text)' }} />
-                      <button onClick={async () => {
-                        if (!msgInput.trim()) return;
-                        const res = await tenantFetch(`/notices/conversations/${activeConv.id}/messages/tenant`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body: msgInput.trim() }) });
-                        setConvMessages(m => [...m, res.data]);
-                        setMsgInput('');
-                      }} style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: 'var(--primary)', color: '#fff', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>Send</button>
-                    </div>
-                  </>
                 )}
               </div>
-            )}
-          </div>
+            }
+          />
         )}
 
       </div>

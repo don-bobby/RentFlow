@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
  */
 
 const STYLES = `
-.mp{display:grid;grid-template-columns:340px 1fr;height:calc(100vh - 280px);min-height:480px;
+.mp{display:grid;grid-template-columns:var(--mp-list-w,340px) 1fr;height:calc(100vh - 280px);min-height:480px;
 background:var(--surface);border:1px solid var(--border);border-radius:16px;overflow:hidden;color:var(--text)}
 .mp[data-mobile="true"]{grid-template-columns:1fr;height:calc(100vh - 220px);min-height:360px;border-radius:14px}
 .mp[data-mobile="true"][data-open="true"] .mp-list{display:none}
@@ -19,7 +19,8 @@ background:var(--surface);border:1px solid var(--border);border-radius:16px;over
 .mp-list{display:flex;flex-direction:column;border-right:1px solid var(--border);min-height:0}
 .mp[data-mobile="true"] .mp-list{border-right:0}
 .mp-list-head{padding:16px 16px 12px}
-.mp-list-title{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px}
+.mp-list-title{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+.mp-list-title-r{display:flex;align-items:center;gap:10px}
 .mp-list-title h3{margin:0;font-family:'Bricolage Grotesque',inherit;font-size:16px;font-weight:700}
 .mp-list-title span{font-size:12.5px;color:var(--muted)}
 .mp-search{width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:10px;
@@ -120,6 +121,12 @@ export default function MessagesPanel({
   conversations = [], active = null, messages = [], meId,
   isMobile = false, loadingList = false, loadingThread = false, sending = false,
   onSelect = () => {}, onBack = () => {}, onSend = () => {}, onNew = () => {},
+  // Optional extras (the tenant portal uses these; the staff page needs none):
+  isMine = (m) => m.sender_id === meId && m.sender_type === 'user',   // which side a bubble sits on
+  listAction = null,       // node shown beside the list title, e.g. a "+ New" button
+  height = null,           // override the panel height, e.g. 'calc(100vh - 262px)'
+  listWidth = null,        // desktop list column width, e.g. '280px'
+  emptyHint = 'Message a tenant or a member of staff to get started.',
 }) {
   const [query, setQuery] = useState('');
   const [draft, setDraft] = useState('');
@@ -154,13 +161,17 @@ export default function MessagesPanel({
   return (
     <>
       <style>{STYLES}</style>
-      <div className="mp" data-mobile={isMobile} data-open={active ? 'true' : 'false'}>
+      <div className="mp" data-mobile={isMobile} data-open={active ? 'true' : 'false'}
+        style={{ ...(height ? { height } : null), ...(listWidth ? { '--mp-list-w': listWidth } : null) }}>
         {/* Conversation list */}
         <aside className="mp-list" aria-label="Conversations">
           <div className="mp-list-head">
             <div className="mp-list-title">
               <h3>Conversations</h3>
-              <span>{n} {n === 1 ? 'conversation' : 'conversations'}</span>
+              <div className="mp-list-title-r">
+                <span>{n} {n === 1 ? 'conversation' : 'conversations'}</span>
+                {listAction}
+              </div>
             </div>
             <input className="mp-search" type="search" value={query} placeholder="Search by name or message"
               onChange={e => setQuery(e.target.value)} aria-label="Search conversations" />
@@ -172,8 +183,8 @@ export default function MessagesPanel({
             {!loadingList && n === 0 && (
               <div className="mp-empty">
                 <h4>No conversations yet</h4>
-                <p>Message a tenant or a member of staff to get started.</p>
-                <button className="mp-cta" onClick={onNew}>New message</button>
+                <p>{emptyHint}</p>
+                <button className="mp-cta" onClick={e => { e.stopPropagation(); onNew(); }}>New message</button>
               </div>
             )}
 
@@ -216,7 +227,7 @@ export default function MessagesPanel({
               </div>
               <h4>Pick a conversation</h4>
               <p>Choose someone from the list to read and reply, or start a new message.</p>
-              <button className="mp-cta" onClick={onNew}>New message</button>
+              <button className="mp-cta" onClick={e => { e.stopPropagation(); onNew(); }}>New message</button>
             </div>
           ) : (
             <>
@@ -236,9 +247,9 @@ export default function MessagesPanel({
                 )}
                 {messages.map((m, i) => {
                   const prev = messages[i - 1];
-                  const isMe = m.sender_id === meId && m.sender_type === 'user';
+                  const isMe = isMine(m);
                   const newDay = !prev || !sameDay(prev.created_at, m.created_at);
-                  const prevMe = prev && prev.sender_id === meId && prev.sender_type === 'user';
+                  const prevMe = prev && isMine(prev);
                   const first = newDay || prevMe !== isMe || prev.sender_name !== m.sender_name;
                   return (
                     <div key={m.id} style={{ display: 'contents' }}>
