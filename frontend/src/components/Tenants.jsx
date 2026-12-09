@@ -4,6 +4,7 @@ import API from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import Icon, { Caret } from '../components/Icon';
 import TenantFormModal from '../components/TenantFormModal';
+import { downloadBlob } from '../utils/saveFile';
 
 function hexToRgba(hex, alpha) {
   const n = parseInt(hex.replace('#', ''), 16);
@@ -311,11 +312,7 @@ export default function Tenants() {
     ].join(',')));
     lines.push([q('TOTAL'), '', '', '', '', '', '', '', '', owingTotal].join(','));
     const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `tenants-owing-${todayStamp}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    downloadBlob(blob, `tenants-owing-${todayStamp}.csv`);
   }
 
   function printOwing() {

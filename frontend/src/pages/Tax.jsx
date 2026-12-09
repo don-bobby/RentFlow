@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import API from '../services/api';
 import { IconInline } from '../components/Icon';
+import { downloadBlob } from '../utils/saveFile';
 
 const kes = (n) => `KES ${Number(n || 0).toLocaleString('en-KE', { maximumFractionDigits: 2 })}`;
 const monthName = (m) => { const [y, mo] = m.split('-'); return new Date(+y, +mo - 1, 1).toLocaleString('en-KE', { month: 'long', year: 'numeric' }); };
@@ -62,7 +63,7 @@ export default function Tax() {
   const download = async () => {
     try {
       const r = await API.get('/tax/mri/pdf', { params: { landlord_id: landlordId, month }, responseType: 'blob' });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(r.data); a.download = `MRI-${d.landlord.name}-${month}.pdf`; a.click();
+      downloadBlob(r.data, `MRI-${d.landlord.name}-${month}.pdf`);
     } catch (e) { setMsg({ ok: '', err: 'Could not create the PDF.' }); }
   };
   const csv = () => {
@@ -70,7 +71,7 @@ export default function Tax() {
       ['Property', 'Residential rent collected', 'Commercial (not included)'], ...d.properties.map(p => [p.plot_name, p.residential, p.commercial]), [],
       ['Gross monthly rental income', d.gross], [`Tax at ${Number(d.settings.mri_rate)}%`, d.tax], ['Number of properties', d.property_count]];
     const text = rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = `MRI-${d.landlord.name}-${month}.csv`; a.click();
+    downloadBlob(new Blob([text], { type: 'text/csv' }), `MRI-${d.landlord.name}-${month}.csv`);
   };
   const copyFigures = async () => {
     const t = `Rent month: ${month}\nGross monthly rental income: ${d.gross}\nTax at ${Number(d.settings.mri_rate)}%: ${d.tax}\nNumber of properties: ${d.property_count}`;

@@ -5,6 +5,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import API from '../services/api';
 import { IconInline } from '../components/Icon';
+import { downloadBlob } from '../utils/saveFile';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const kes = (n) => `KES ${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -156,8 +157,7 @@ export default function SharedMeter({ plotId, plotName, type, month, setMonth, s
     const rows = bill.rows.filter(r => r.status !== 'paid');
     const csv = [['Unit', 'Tenant', 'Phone', 'Share', 'Paid', 'Balance'], ...rows.map(r => [r.unit_number, r.tenant_name || '', r.tenant_phone || '', r.share, r.paid, r.balance])]
       .map(l => l.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-    a.download = `${plotName}-${type}-${month}-not-contributed.csv`; a.click();
+    downloadBlob(new Blob([csv], { type: 'text/csv' }), `${plotName}-${type}-${month}-not-contributed.csv`);
   };
 
   if (!list) return <div style={card}>Loading…</div>;

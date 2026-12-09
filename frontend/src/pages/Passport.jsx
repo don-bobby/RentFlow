@@ -2,6 +2,7 @@
 // landlord or lender. Issued by staff, only when the tenant has asked for it.
 import { useEffect, useMemo, useState } from 'react';
 import API from '../services/api';
+import { downloadBlob } from '../utils/saveFile';
 
 const COLOR = { on_time: '#16a34a', late: '#d97706', partial: '#ea580c', unpaid: '#dc2626' };
 const LABEL = { on_time: 'On time', late: 'Late', partial: 'Part paid', unpaid: 'Not paid' };
@@ -30,7 +31,7 @@ export default function Passport() {
   const download = async () => {
     try {
       const r = await API.post(`/passport/${tenantId}/pdf`, { grace, comment, tenant_requested: asked }, { responseType: 'blob' });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(r.data); a.download = `rent-passport-${data.tenant.full_name.replace(/\s+/g, '_')}.pdf`; a.click(); setErr('');
+      downloadBlob(r.data, `rent-passport-${data.tenant.full_name.replace(/\s+/g, '_')}.pdf`); setErr('');
     } catch (e) {
       let m = 'Could not create the PDF.';
       try { m = JSON.parse(await e.response.data.text()).error || m; } catch { /* keep default */ }

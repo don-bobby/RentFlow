@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import API from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { downloadBlob } from '../utils/saveFile';
 
 const kes = (n) => `KES ${Math.round(Number(n || 0)).toLocaleString()}`;
 const thisMonth = () => new Date().toISOString().slice(0, 7);
@@ -38,8 +39,7 @@ export default function OwnerPortal() {
     setBusy(`pdf${plotId}`);
     try {
       const r = await API.get('/statements/landlord', { params: { month, plot_id: plotId }, responseType: 'blob' });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(r.data); a.download = `owner_statement_${month}.pdf`; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      downloadBlob(r.data, `owner_statement_${month}.pdf`);
     } catch { setErr('Could not create the statement.'); }
     setBusy('');
   };

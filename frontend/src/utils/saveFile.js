@@ -45,3 +45,12 @@ export async function saveBlob(blob, filename) {
     if (!/cancel/i.test(String(e?.message || e))) throw e;
   }
 }
+
+// Drop-in replacement for the old "create a hidden <a download> link and click it" pattern.
+// Never throws (shows an alert instead), so it can be used from any handler, async or not.
+export function downloadBlob(blob, filename) {
+  return saveBlob(blob, filename).catch(e => {
+    console.error(e);
+    alert('Could not save the file.');
+  });
+}

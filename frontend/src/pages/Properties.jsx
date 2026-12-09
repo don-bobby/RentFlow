@@ -11,6 +11,14 @@ function getUser() {
   catch { return null; }
 }
 
+// "Mackenzie,Olkalou" -> "Mackenzie, Olkalou"
+function formatLocation(loc) {
+  if (!loc) return '—';
+  return String(loc).replace(/\s*,\s*/g, ', ').replace(/\s{2,}/g, ' ').trim();
+}
+
+const NUM = { fontVariantNumeric: 'tabular-nums' };
+
 function hexToRgba(hex, alpha) {
   const n = parseInt(hex.replace('#', ''), 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
@@ -104,6 +112,7 @@ export default function Properties() {
   const [ownerFilter,     setOwnerFilter]     = useState('all'); // 'all' | owner id
   const [caretakerFilter, setCaretakerFilter] = useState('all'); // 'all' | 'none' | caretaker id
   const [agentFilter,     setAgentFilter]     = useState('all'); // 'all' | 'none' | agent id
+  const [sortBy,          setSortBy]          = useState('name'); // 'name' | 'unpaid' | 'occupancy' | 'collected'
 
   // Let Esc close the Add/Edit Plot/Unit modal, same as clicking Cancel
   useEffect(() => {
@@ -563,8 +572,19 @@ export default function Properties() {
     return true;
   });
 
-  const filtersActive = !!q || ownerFilter !== 'all' || statusFilter !== 'all' || caretakerFilter !== 'all' || agentFilter !== 'all';
-  function clearFilters() { setSearch(''); setOwnerFilter('all'); setStatusFilter('all'); setCaretakerFilter('all'); setAgentFilter('all'); }
+  const plotOccupancyPct = (plotId) => {
+    const list = houses.filter(h => h.plot_id === plotId);
+    return list.length ? list.filter(h => h.status === 'occupied').length / list.length : 0;
+  };
+  const sortedPlots = [...visiblePlots].sort((a, b) => {
+    if (sortBy === 'unpaid')    return plotUnpaidRent(b.id) - plotUnpaidRent(a.id);
+    if (sortBy === 'occupancy') return plotOccupancyPct(a.id) - plotOccupancyPct(b.id); // emptiest first
+    if (sortBy === 'collected') return plotMonthRevenue(a.id) - plotMonthRevenue(b.id); // lowest first
+    return String(a.name).localeCompare(String(b.name));
+  });
+
+  const filtersActive = !!q || sortBy !== 'name' || ownerFilter !== 'all' || statusFilter !== 'all' || caretakerFilter !== 'all' || agentFilter !== 'all';
+  function clearFilters() { setSearch(''); setSortBy('name'); setOwnerFilter('all'); setStatusFilter('all'); setCaretakerFilter('all'); setAgentFilter('all'); }
   const statusCounts = {
     all: houses.length,
     vacant: houses.filter(h => h.status === 'vacant').length,
@@ -635,11 +655,19 @@ export default function Properties() {
   }
 
   return (
-    <div>
+    <div style={{ maxWidth: 1400, margin: '0 auto' }}>
+      <style>{`
+        .plot-header { display: grid; grid-template-columns: minmax(0, 1fr) 280px auto; gap: 16px 24px; align-items: center; }
+        @media (max-width: 900px) { .plot-header { grid-template-columns: 1fr; } .plot-header-actions { justify-content: space-between; } }
+        .plot-assign-link { background: none; border: none; padding: 0; font-size: 13px; font-weight: 600; color: var(--primary, #1b6b45); cursor: pointer; }
+        .plot-assign-link:hover { text-decoration: underline; }
+      `}</style>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
         <div>
           <h1 style={{ fontFamily: 'Bricolage Grotesque', fontSize: 32, fontWeight: 700, marginBottom: 4, letterSpacing: '-0.4px', color: 'var(--text)' }}>Properties</h1>
-          <p style={{ color: 'var(--muted)', fontSize: 14 }}>{plots.length} plots · {houses.length} units</p>
+          <p style={{ color: 'var(--muted)', fontSize: 14 }}>
+            {filtersActive && visiblePlots.length !== plots.length ? `Showing ${visiblePlots.length} of ${plots.length} plots` : `${plots.length} plots`} · {houses.length} units
+          </p>
         </div>
         {can('plots.create') && (
           <button onClick={openAddPlot} style={{ padding: '0 18px', minHeight: 44, borderRadius: 10, border: 'none', background: 'var(--primary, #1b6b45)', color: '#fff', fontWeight: 600, fontSize: 14, cursor: 'pointer' }}>+ Add plot</button>
@@ -650,9 +678,11 @@ export default function Properties() {
       <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 14, padding: 16, marginBottom: 24, display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-end' }}>
           <div>
-            <div style={filterLabelStyle}>Unit status</div>
+            <div style={filterLabelStyle}>Show units</div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {[['all', 'All'], ['vacant', 'Vacant'], ['occupied', 'Occupied'], ['maintenance', 'Maintenance']].map(([val, label]) => {
+              {[['all', 'All'], ['vacant', 'Vacant'], ['occupied', 'Occupied'], ['maintenance', 'Maintenance']]
+                .filter(([val]) => val !== 'maintenance' || statusCounts.maintenance > 0 || statusFilter === 'maintenance')
+                .map(([val, label]) => {
                 const on = statusFilter === val;
                 return (
                   <button key={val} onClick={() => setStatusFilter(val)} style={{
@@ -660,8 +690,9 @@ export default function Properties() {
                     border: `1px solid ${on ? 'var(--primary, #1b6b45)' : 'var(--border)'}`,
                     background: on ? 'var(--primary, #1b6b45)' : 'var(--surface)',
                     color: on ? '#fff' : 'var(--text)',
+                    opacity: !on && statusCounts[val] === 0 && val !== 'all' ? 0.5 : 1,
                   }}>
-                    {label} <span style={{ opacity: 0.7, marginLeft: 2 }}>{statusCounts[val]}</span>
+                    {label} <span style={{ opacity: 0.7, marginLeft: 2, ...NUM }}>{statusCounts[val]}</span>
                   </button>
                 );
               })}
@@ -682,10 +713,23 @@ export default function Properties() {
             </>
           )}
 
+          <div style={{ minWidth: 170 }}>
+            <div style={filterLabelStyle}>Sort by</div>
+            <select value={sortBy} onChange={e => setSortBy(e.target.value)} style={{
+              width: '100%', boxSizing: 'border-box', padding: '8px 12px', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer', outline: 'none',
+              border: `1px solid ${sortBy !== 'name' ? 'var(--primary, #1b6b45)' : 'var(--border)'}`,
+              background: 'var(--surface)', color: 'var(--text)',
+            }}>
+              <option value="name">Name (A–Z)</option>
+              <option value="unpaid">Most unpaid rent</option>
+              <option value="occupancy">Lowest occupancy</option>
+              <option value="collected">Lowest collected this month</option>
+            </select>
+          </div>
+
           <ExpandableSearch value={search} onChange={setSearch} />
 
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12 }}>
-            <span style={{ fontSize: 13, color: 'var(--muted)' }}>Showing {visiblePlots.length} of {plots.length} plots</span>
             {filtersActive && (
               <button onClick={clearFilters} style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', fontSize: 12, fontWeight: 600, color: 'var(--text)', cursor: 'pointer' }}>Clear filters</button>
             )}
@@ -696,8 +740,8 @@ export default function Properties() {
       {loading ? <div style={{ color: 'var(--muted)', padding: 40, textAlign: 'center' }}>Loading...</div> : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
           {plots.length === 0 && <div style={{ textAlign: 'center', color: 'var(--muted)', padding: 60 }}>No properties yet. Add your first plot to get started.</div>}
-          {plots.length > 0 && visiblePlots.length === 0 && <div style={{ textAlign: 'center', color: 'var(--muted)', padding: 60 }}>No plots match your filters.</div>}
-          {visiblePlots.map(plot => {
+          {plots.length > 0 && visiblePlots.length === 0 && <div style={{ textAlign: 'center', color: 'var(--muted)', padding: 60 }}>No plots match your filters. <button type="button" className="plot-assign-link" onClick={clearFilters}>Clear filters</button></div>}
+          {sortedPlots.map(plot => {
             const expanded = expandedPlotIds.has(plot.id);
             return (
             <div key={plot.id} ref={el => { plotRefs.current[plot.id] = el; }} style={{
@@ -707,13 +751,13 @@ export default function Properties() {
               overflow: 'hidden', transition: 'box-shadow 0.4s ease, border-color 0.4s ease',
             }}>
               {/* Plot header */}
-              <div onClick={() => togglePlotExpanded(plot.id)} style={{ padding: '18px 24px', borderBottom: '1px solid var(--border, #cbd5e1)', display: 'flex', flexWrap: 'wrap', gap: 16, justifyContent: 'space-between', alignItems: 'center', background: 'var(--surface2, #f1f5f9)', cursor: 'pointer' }}>
+              <div className="plot-header" onClick={() => togglePlotExpanded(plot.id)} style={{ padding: '18px 24px', borderBottom: '1px solid var(--border, #cbd5e1)', background: 'var(--surface2, #f1f5f9)', cursor: 'pointer' }}>
                 <div>
                   <div style={{ fontFamily: 'Bricolage Grotesque', fontWeight: 700, fontSize: 17, marginBottom: 8, color: 'var(--text)' }}>{plot.name}</div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.5px', minWidth: 64 }}>Location</span>
-                      <span style={{ fontSize: 13, color: 'var(--text)' }}><IconInline name="📍" size={14} />{plot.location || '—'}</span>
+                      <span style={{ fontSize: 13, color: 'var(--text)' }}><IconInline name="📍" size={14} />{formatLocation(plot.location)}</span>
                     </div>
                     {(isAdmin || isAgent || isCaretaker) && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -731,7 +775,12 @@ export default function Properties() {
                           const cts = plotCaretakers(plot);
                           return cts.length
                             ? <span style={{ fontSize: 13, color: 'var(--text)' }}><IconInline name="🧑‍🔧" size={14} />{cts.map(c => c.name).join(', ')}</span>
-                            : <span style={{ fontSize: 13, color: 'var(--muted)', fontStyle: 'italic' }}>None assigned</span>;
+                            : <span style={{ fontSize: 13, color: 'var(--muted)', fontStyle: 'italic' }}>
+                                None assigned
+                                {can('users.assign_caretaker') && (
+                                  <> · <button type="button" className="plot-assign-link" onClick={e => { e.stopPropagation(); navigate('/users'); }}>+ Assign</button></>
+                                )}
+                              </span>;
                         })()}
                       </div>
                     )}
@@ -744,7 +793,12 @@ export default function Properties() {
                           const ag = plotAgent(plot);
                           return ag
                             ? <span style={{ fontSize: 13, color: 'var(--text)' }}><IconInline name="🤝" size={14} />{ag.name}</span>
-                            : <span style={{ fontSize: 13, color: 'var(--muted)', fontStyle: 'italic' }}>None assigned</span>;
+                            : <span style={{ fontSize: 13, color: 'var(--muted)', fontStyle: 'italic' }}>
+                                None assigned
+                                {can('plots.edit', plot.id) && (
+                                  <> · <button type="button" className="plot-assign-link" onClick={e => { e.stopPropagation(); openEditPlot(plot); }}>+ Assign</button></>
+                                )}
+                              </span>;
                         })()}
                       </div>
                     )}
@@ -762,27 +816,27 @@ export default function Properties() {
                   const pct = total > 0 ? Math.round((occ / total) * 100) : 0;
                   const barColor = pct >= 80 ? 'var(--green, #16a34a)' : pct >= 50 ? 'var(--amber, #d97706)' : 'var(--red, #dc2626)';
                   return total > 0 ? (
-                    <div style={{ flex: '0 1 240px', minWidth: 160, margin: '0 20px' }}>
+                    <div style={{ minWidth: 0 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 5 }}>
                         <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Occupancy</span>
-                        <span style={{ fontSize: 15, fontWeight: 700, color: barColor }}>{pct}%</span>
+                        <span style={{ fontSize: 15, fontWeight: 700, color: barColor, ...NUM }}>{pct}%</span>
                       </div>
                       <div style={{ height: 7, borderRadius: 99, background: 'var(--border)', overflow: 'hidden' }}>
                         <div style={{ height: '100%', width: `${pct}%`, borderRadius: 99, background: barColor, transition: 'width 0.3s ease' }} />
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 5 }}>{occ} occupied · {vac} vacant</div>
                     </div>
-                  ) : null;
+                  ) : <div />;
                 })()}
 
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <div className="plot-header-actions" style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'flex-end' }}>
                   <span aria-hidden="true" title={expanded ? 'Collapse units' : 'Expand units'} style={{
                     width: 30, height: 30, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)',
                     display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text)', flexShrink: 0,
                   }}>
                     <span style={{ display: 'flex', transition: 'transform 0.2s ease', transform: expanded ? 'rotate(0deg)' : 'rotate(-90deg)' }}><Icon name="▾" size={16} /></span>
                   </span>
-                  <span style={{ background: isDark ? 'rgba(143,209,173,0.18)' : 'var(--primary-light)', color: isDark ? '#8fd1ad' : 'var(--primary)', padding: '4px 12px', borderRadius: 99, fontSize: 12, fontWeight: 600 }}>
+                  <span style={{ background: isDark ? 'rgba(143,209,173,0.18)' : 'var(--primary-light)', color: isDark ? '#8fd1ad' : 'var(--primary)', padding: '4px 12px', borderRadius: 99, fontSize: 12, fontWeight: 600, minWidth: 72, textAlign: 'center', ...NUM }}>
                     {allPlotHouses(plot.id).length} units
                   </span>
                   {/* Gated on actual permissions, not role — a role-based check
@@ -822,8 +876,16 @@ export default function Properties() {
                 const monthExp = plotMonthExpenses(plot.id);
                 const pendingM = plotPendingMaintenance(plot.id);
                 const workload = caretakerWorkload(plot);
-                const pill = (label, value, tone) => (
+                // Severity for unpaid rent = unpaid as a share of the rent the
+                // occupied units are expected to bring in each month.
+                const expectedMonthly = allPlotHouses(plot.id)
+                  .filter(h => h.status === 'occupied')
+                  .reduce((sum, h) => sum + parseFloat(h.rent_amount || 0), 0);
+                const unpaidRatio = expectedMonthly > 0 ? unpaid / expectedMonthly : (unpaid > 0 ? 1 : 0);
+                const unpaidTone = unpaid <= 0 ? 'green' : unpaidRatio < 0.1 ? 'neutral' : unpaidRatio < 0.5 ? 'amber' : 'red';
+                const pill = (label, value, tone, muted) => (
                   <span style={{
+                    ...NUM, opacity: muted ? 0.6 : 1,
                     display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 99,
                     fontSize: 12, fontWeight: 600,
                     background: tone === 'red' ? 'var(--red-light, #fee2e2)' : tone === 'amber' ? 'var(--amber-light, #fef3c7)' : 'var(--surface, #ffffff)',
@@ -836,11 +898,11 @@ export default function Properties() {
                 );
                 return (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '12px 24px', background: 'var(--surface2, #f1f5f9)', borderBottom: '1px solid var(--border, #cbd5e1)' }}>
-                    {payments.length > 0 && pill('Unpaid rent', `KES ${unpaid.toLocaleString()}`, unpaid > 0 ? 'red' : 'green')}
-                    {payments.length > 0 && pill('This month', `KES ${monthRev.toLocaleString()}`, 'blue')}
-                    {expenses.length > 0 && pill('Expenses', `KES ${monthExp.toLocaleString()}`, monthExp > 0 ? 'amber' : 'green')}
-                    {maintenanceRequests.length > 0 && pill('Maintenance', pendingM > 0 ? `${pendingM} pending` : 'none pending', pendingM > 0 ? 'amber' : 'green')}
-                    {workload != null && maintenanceRequests.length > 0 && pill('Caretaker load', `${workload} open`, workload > 5 ? 'amber' : 'green')}
+                    {payments.length > 0 && pill('Unpaid rent', `KES ${unpaid.toLocaleString()}`, unpaidTone, unpaid <= 0)}
+                    {payments.length > 0 && pill('This month', `KES ${monthRev.toLocaleString()}`, 'blue', false)}
+                    {expenses.length > 0 && pill('Expenses', `KES ${monthExp.toLocaleString()}`, monthExp > 0 ? 'amber' : 'green', monthExp <= 0)}
+                    {maintenanceRequests.length > 0 && pill('Maintenance', pendingM > 0 ? `${pendingM} pending` : 'none pending', pendingM > 0 ? 'amber' : 'green', pendingM <= 0)}
+                    {workload != null && maintenanceRequests.length > 0 && pill('Caretaker load', `${workload} open`, workload > 5 ? 'amber' : 'green', workload === 0)}
                   </div>
                 );
               })()}
@@ -884,7 +946,7 @@ export default function Properties() {
                         })()}
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 8 }}>{house.house_type}</div>
-                      <div style={{ fontWeight: 700, color: 'var(--primary)', fontSize: 14 }}>KES {parseFloat(house.rent_amount).toLocaleString()}/mo</div>
+                      <div style={{ fontWeight: 700, color: 'var(--primary)', fontSize: 14, ...NUM }}>KES {parseFloat(house.rent_amount).toLocaleString()}/mo</div>
                       {house.status === 'occupied' && (() => {
                         const tenant = tenantForHouse(house.id);
 
@@ -1319,7 +1381,7 @@ export default function Properties() {
   );
 }
 
-const filterLabelStyle = { fontSize: 10, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 6 };
+const filterLabelStyle = { fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 6 };
 const labelStyle = { display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.4px' };
 const inputStyle = { width: '100%', padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface2)', fontSize: 14, color: 'var(--text)', outline: 'none' };
 

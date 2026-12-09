@@ -2,6 +2,7 @@
 // figures, table) instead of printing a screenshot of the page.
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { saveBlob } from './saveFile';
 
 // jsPDF's built-in fonts only cover Latin-1 + a few typographic marks, so
 // emoji / icons in cell text are dropped rather than printed as garbage.
@@ -82,5 +83,8 @@ export function exportReportPdf({ title, columns, rows, summary, periodLabel, fi
     doc.text('No data for the selected filters.', M, y + 40);
   }
 
-  doc.save(`${filename || 'report'}_${new Date().toISOString().split('T')[0]}.pdf`);
+  // doc.save() uses a hidden download link, which does nothing inside the Android app's WebView.
+  // saveBlob() downloads normally in a browser and opens the share sheet in the app.
+  return saveBlob(doc.output('blob'), `${filename || 'report'}_${new Date().toISOString().split('T')[0]}.pdf`)
+    .catch(e => { console.error(e); alert('Could not save the PDF.'); });
 }

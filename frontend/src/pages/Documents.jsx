@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import API from '../services/api';
 import { IconInline } from '../components/Icon';
+import { downloadBlob } from '../utils/saveFile';
 
 export default function Documents() {
   const [tenants, setTenants] = useState([]);
@@ -40,8 +41,7 @@ export default function Documents() {
   const download = async () => {
     try {
       const r = await API.post('/documents/pdf', { tenant_id: Number(tenantId), template: key, title: doc.title, body: doc.body }, { responseType: 'blob' });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(r.data);
-      a.download = `${key}-${(tenants.find(t => String(t.id) === String(tenantId))?.full_name || 'tenant').replace(/\s+/g, '_')}.pdf`; a.click();
+      downloadBlob(r.data, `${key}-${(tenants.find(t => String(t.id) === String(tenantId))?.full_name || 'tenant').replace(/\s+/g, '_')}.pdf`);
     } catch (e) { setErr('Could not create the PDF.'); }
   };
 

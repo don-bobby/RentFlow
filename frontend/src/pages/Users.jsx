@@ -711,7 +711,7 @@ export default function Users() {
               {isAdmin && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 14 }}>
                   {selected.role === 'landlord' && !selected.is_approved && (
-                    <button onClick={() => { openApprove(selected); setModal(null); }} style={{ padding: '9px', borderRadius: 7, border: 'none', background: 'var(--green, #16a34a)', color: '#fff', fontWeight: 600, fontSize: 12.5, cursor: 'pointer' }}>✓ Approve landlord</button>
+                    <button onClick={() => openApprove(selected)} style={{ padding: '9px', borderRadius: 7, border: 'none', background: 'var(--green, #16a34a)', color: '#fff', fontWeight: 600, fontSize: 12.5, cursor: 'pointer' }}>✓ Approve landlord</button>
                   )}
                   {selected.role === 'landlord' && selected.is_approved && (
                     <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>

@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom';
 import API, { getUnmatchedPayments, matchPayment, deletePayment } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import Icon, { IconInline, Caret } from '../components/Icon';
+import { downloadBlob, isNativeApp } from '../utils/saveFile';
+import { buildReceiptPdf } from '../utils/receiptPdf';
 import TenantPicker, { buildPlotLookup, realPhone } from '../components/TenantPicker';
 import RecordPaymentModal from '../components/RecordPaymentModal';
 import { labelStyle, inputStyle } from '../components/formKit';
@@ -800,6 +802,24 @@ export default function Payments() {
         const grand     = r ? r.grand_total : rentTotal;
         const receiptNo = r?.receipt_number || `RF-${String(receiptModal.id).padStart(6, '0')}`;
         const dateStr   = pm.payment_date ? new Date(pm.payment_date).toLocaleDateString('en-KE', { year: 'numeric', month: 'long', day: 'numeric' }) : '—';
+        // Same content as the on-screen receipt, as a PDF (Android app: window.print() does nothing there).
+        const shareReceiptPdf = () => downloadBlob(buildReceiptPdf({
+          receiptNo, dateStr, grandTotal: kes(grand),
+          details: [
+            ['Received from', pm.tenant_name || '—'],
+            ['Unit', pm.unit_number ? `Unit ${pm.unit_number}` : '—'],
+            ['Property', pm.plot_name || '—'],
+            ['Method', (pm.method || 'mpesa').replace('_', ' ').toUpperCase()],
+            ['Reference', pm.reference || pm.receipt_no || receiptModal.transaction_id || '—'],
+          ],
+          lines: [
+            ...rentLines.map(l => ({ label: `Rent${l.for_year && l.for_month ? ` - ${monthName(l.for_year, l.for_month)}` : ''}`, amount: kes(l.amount) })),
+            ...utilLines.map(u => ({ label: `Utilities - ${u.type}`, amount: kes(u.amount) })),
+          ],
+          subtotals: utilLines.length ? [{ label: 'Rent subtotal', amount: kes(rentTotal) }, { label: 'Utilities subtotal', amount: kes(r?.utility_total) }] : [],
+          balanceText: r?.balance_after != null ? (r.balance_after > 0 ? kes(r.balance_after) : 'Fully paid up') : null,
+          balanceOwing: r?.balance_after > 0,
+        }), `${receiptNo}.pdf`);
         const row = (label, value) => (
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 13, padding: '4px 0' }}>
             <span style={{ color: '#6b7280' }}>{label}</span>
@@ -885,9 +905,15 @@ export default function Payments() {
 
               <div className="pm-no-print" style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 20 }}>
                 <button onClick={() => setReceiptModal(null)} style={{ padding: '10px 20px', borderRadius: 10, border: '1px solid #d1d5db', background: '#fff', fontWeight: 600, fontSize: 14, cursor: 'pointer', color: '#1a1a1a' }}>Close</button>
-                <button onClick={() => window.print()} style={{ padding: '10px 20px', borderRadius: 10, border: 'none', background: '#1b6b45', color: '#fff', fontWeight: 700, fontSize: 14, cursor: 'pointer' }}>
-                  <IconInline name="🖨️" />Print receipt
-                </button>
+                {isNativeApp() ? (
+                  <button onClick={shareReceiptPdf} style={{ padding: '10px 20px', borderRadius: 10, border: 'none', background: '#1b6b45', color: '#fff', fontWeight: 700, fontSize: 14, cursor: 'pointer' }}>
+                    <IconInline name="📤" />Share receipt (PDF)
+                  </button>
+                ) : (
+                  <button onClick={() => window.print()} style={{ padding: '10px 20px', borderRadius: 10, border: 'none', background: '#1b6b45', color: '#fff', fontWeight: 700, fontSize: 14, cursor: 'pointer' }}>
+                    <IconInline name="🖨️" />Print receipt
+                  </button>
+                )}
               </div>
             </div>
           </div>

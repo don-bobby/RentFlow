@@ -447,8 +447,9 @@ export default function Layout() {
                   ));
                 }
                 return (
-                  <button key={g.key} title={g.label}
-                    onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setFlyout(f => f && f.key === g.key ? null : { key: g.key, top: r.top }); }}
+                  <RailTip key={g.key} label={g.label} enabled={flyout?.key !== g.key}>{(tip) => (
+                  <button aria-label={g.label} {...tip}
+                    onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); tip.onMouseLeave(); setFlyout(f => f && f.key === g.key ? null : { key: g.key, top: r.top }); }}
                     style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '9px 12px', borderRadius: 10, border: 'none', cursor: 'pointer', position: 'relative',
                       color: hasActive || flyout?.key === g.key ? '#fff' : 'rgba(255,255,255,0.68)',
                       background: hasActive || flyout?.key === g.key ? 'rgba(143,209,173,0.16)' : 'transparent',
@@ -457,6 +458,7 @@ export default function Layout() {
                     <span style={{ position: 'absolute', right: 6, bottom: 6, fontSize: 8, opacity: 0.6 }}>▸</span>
                     {badge > 0 && <span style={{ position: 'absolute', top: 4, right: 6, background: '#ef4444', width: 8, height: 8, borderRadius: 99 }} />}
                   </button>
+                  )}</RailTip>
                 );
               }
               return (
@@ -485,10 +487,12 @@ export default function Layout() {
 
           {!isMobile && (
             <div style={{ padding: '0 8px' }}>
-              <button onClick={() => setCollapsed(c => !c)} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', borderRadius: 10, border: 'none', background: 'transparent', color: 'rgba(255,255,255,0.4)', fontSize: 14, width: '100%', whiteSpace: 'nowrap', overflow: 'hidden', cursor: 'pointer' }}>
+              <RailTip label="Expand sidebar" enabled={collapsed}>{(tip) => (
+              <button {...tip} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={() => setCollapsed(c => !c)} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', borderRadius: 10, border: 'none', background: 'transparent', color: 'rgba(255,255,255,0.4)', fontSize: 14, width: '100%', whiteSpace: 'nowrap', overflow: 'hidden', cursor: 'pointer' }}>
                 <span style={{ fontSize: 18, flexShrink: 0 }}><Icon name={collapsed ? '→' : '←'} size={20} /></span>
                 {!collapsed && <span>Collapse</span>}
               </button>
+              )}</RailTip>
             </div>
           )}
         </aside>
@@ -934,12 +938,42 @@ function ChatsPanel({ loading, conversations, search, setSearch, filter, setFilt
   );
 }
 
+// Instant tooltip for the collapsed icon rail. Native `title` tooltips wait
+// about a second and can't be styled; this shows on hover AND keyboard focus.
+// position:fixed so the sidebar's overflow:hidden can't clip it.
+function RailTip({ label, enabled = true, children }) {
+  const [pos, setPos] = useState(null);
+  const show = (e) => {
+    if (!enabled) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    setPos({ top: r.top + r.height / 2, left: r.right + 10 });
+  };
+  const hide = () => setPos(null);
+  const handlers = { onMouseEnter: show, onMouseLeave: hide, onFocus: show, onBlur: hide };
+  return (
+    <>
+      {children(handlers)}
+      {enabled && pos && (
+        <div role="tooltip" style={{
+          position: 'fixed', top: pos.top, left: pos.left, transform: 'translateY(-50%)',
+          zIndex: 70, pointerEvents: 'none', whiteSpace: 'nowrap',
+          background: '#161a23', color: '#fff', fontSize: 12, fontWeight: 600,
+          padding: '6px 10px', borderRadius: 8,
+          border: '1px solid rgba(255,255,255,0.1)', boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+        }}>{label}</div>
+      )}
+    </>
+  );
+}
+
 function NavItem({ to, icon, label, collapsed, unread = 0, onClick }) {
   const [hover, setHover] = useState(false);
   return (
-    <NavLink to={to} end={to === '/'} onClick={onClick} title={collapsed ? label : undefined}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
+    <RailTip label={label} enabled={collapsed}>{(tip) => (
+    <NavLink to={to} end={to === '/'} onClick={onClick} aria-label={collapsed ? label : undefined}
+      onFocus={tip.onFocus} onBlur={tip.onBlur}
+      onMouseEnter={(e) => { setHover(true); tip.onMouseEnter(e); }}
+      onMouseLeave={() => { setHover(false); tip.onMouseLeave(); }}
       style={({ isActive }) => ({
         display: 'flex', alignItems: 'center', gap: 12,
         padding: '9px 12px', borderRadius: 10,
@@ -957,15 +991,18 @@ function NavItem({ to, icon, label, collapsed, unread = 0, onClick }) {
         <span style={{ background: '#ef4444', color: '#fff', borderRadius: 99, fontSize: 10, fontWeight: 700, padding: '1px 6px' }}>{unread}</span>
       )}
     </NavLink>
+    )}</RailTip>
   );
 }
 
 function NavAction({ icon, label, collapsed, active, onClick }) {
   const [hover, setHover] = useState(false);
   return (
-    <button onClick={onClick} title={collapsed ? label : undefined}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
+    <RailTip label={label} enabled={collapsed}>{(tip) => (
+    <button onClick={onClick} aria-label={collapsed ? label : undefined}
+      onFocus={tip.onFocus} onBlur={tip.onBlur}
+      onMouseEnter={(e) => { setHover(true); tip.onMouseEnter(e); }}
+      onMouseLeave={() => { setHover(false); tip.onMouseLeave(); }}
       style={{
         display: 'flex', alignItems: 'center', gap: 12,
         padding: '9px 12px', borderRadius: 10,
@@ -980,6 +1017,7 @@ function NavAction({ icon, label, collapsed, active, onClick }) {
       <Icon name={icon} size={20} />
       {!collapsed && <span style={{ flex: 1 }}>{label}</span>}
     </button>
+    )}</RailTip>
   );
 }
 
